@@ -7,3 +7,12 @@ xcuserdata/
 .swiftpm/
 *.ipa
 *.dSYM.zip
+
+# Signing keys and credentials: never commit (see CLAUDE.md)
+*.p12
+*.jks
+*.keystore
+*.p8
+*.pem
+*.mobileprovision
+.env
