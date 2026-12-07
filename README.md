@@ -151,9 +151,9 @@ On other branches the workflow builds for the simulator instead, signs in to
 Jellyfin's demo server and takes screenshots of the main screens, which it
 pushes to the `ci-screenshots` branch.
 
-It then adds the release to the AltStore / SideStore source kept in a gist
-(by `.github/scripts/update-source.py`), when the repository has a
-`GIST_TOKEN` secret (a classic token with only the *gist* scope).
+It then updates the AltStore / SideStore source kept in a gist, with
+Kultr_iOS's `.github/scripts/build-source.py`, when the repository has a
+`GIST_TOKEN` secret (a token with only the *gist* scope).
 
 ## How it is put together
 
