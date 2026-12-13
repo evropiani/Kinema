@@ -61,6 +61,12 @@ struct PendingPlay: Identifiable {
     let mediaSourceId: String?
 }
 
+/** The watch-together sheet, maybe with a title to start the party with. */
+struct WatchTogetherRequest: Identifiable {
+    let id = UUID()
+    var item: Item?
+}
+
 /** Where the sign-in screen should start when it is opened over the app. */
 struct LoginRequest: Equatable {
     var url = ""
@@ -91,6 +97,8 @@ final class AppUI {
     var downloadReplaces = false
     /** About to stream on mobile data (Settings → General). */
     var cellularPrompt: PendingPlay?
+    /** Watching together: the parties to join, or the one you're in. */
+    var watchTogether: WatchTogetherRequest?
 
     /** Whether the welcome has been seen. */
     private(set) var welcomed = UserDefaults.standard.bool(forKey: "ui.welcomed")
@@ -197,13 +205,27 @@ final class AppActions {
                 ui.cellularPrompt = PendingPlay(item: current, startTicks: start, mediaSourceId: mediaSourceId)
                 return
             }
-            graph.player.open(current, startTicks: start, mediaSourceId: mediaSourceId)
+            self.startPlaying(current, at: start, mediaSourceId: mediaSourceId)
         }
     }
 
     /** Play on mobile data after all. */
     func playConfirmed(_ pending: PendingPlay) {
-        graph.player.open(pending.item, startTicks: pending.startTicks, mediaSourceId: pending.mediaSourceId)
+        startPlaying(pending.item, at: pending.startTicks, mediaSourceId: pending.mediaSourceId)
+    }
+
+    /** In a watch party, everyone plays it; otherwise just this phone. */
+    private func startPlaying(_ item: Item, at ticks: Int64, mediaSourceId: String?) {
+        if graph.syncPlay.isActive {
+            graph.syncPlay.play(item, startTicks: ticks)
+        } else {
+            graph.player.open(item, startTicks: ticks, mediaSourceId: mediaSourceId)
+        }
+    }
+
+    /** Open the watch-together sheet, with [item] to start a party with. */
+    func watchTogether(_ item: Item? = nil) {
+        ui.watchTogether = WatchTogetherRequest(item: item)
     }
 
     /** What playing [item] means: itself, or the right episode or film inside it. */
@@ -227,6 +249,10 @@ final class AppActions {
     }
 
     func playTrailer(_ item: Item) {
+        if graph.syncPlay.isActive, (item.localTrailerCount ?? 0) > 0 {
+            messages.show("Trailers play outside the watch party. Leave it first to watch one.")
+            return
+        }
         Task {
             if let client = graph.auth.client, (item.localTrailerCount ?? 0) > 0,
                let trailer = try? await client.localTrailers(item.id).first {

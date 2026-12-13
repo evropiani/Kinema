@@ -15,7 +15,7 @@ enum PlaybackPhase: Equatable {
 
 /** The side panels the player can open. */
 enum PlayerPanel: String, Identifiable, Hashable {
-    case audio, subtitles, speed, chapters, episodes, quality, subtitleStyle, onlineSubtitles
+    case audio, subtitles, speed, chapters, episodes, quality, subtitleStyle, onlineSubtitles, watchTogether
 
     var id: String { rawValue }
 }
@@ -240,7 +240,8 @@ final class PlayerModel: NSObject {
         holding = false
         holdLocked = false
         let settings = graph.settings.settings
-        speed = settings.startSpeed
+        // A watch party plays at 1× for everyone.
+        speed = inGroup ? 1 : settings.startSpeed
         aspect = settings.aspect
         nowPlayingArtwork = nil
         trickplay = TrickplayThumbnails(item: item, mediaSourceId: item.primarySource?.id)
@@ -444,8 +445,15 @@ final class PlayerModel: NSObject {
             guard let self else { return }
             self.surface.playerLayer.opacity = 1
             self.applyAudioSelection()
-            self.play()
-            self.reportStart()
+            if self.inGroup {
+                // The watch party says when to start.
+                self.player.pause()
+                self.reportStart()
+                self.graph.syncPlay.playerLoaded()
+            } else {
+                self.play()
+                self.reportStart()
+            }
             #if DEBUG
             ScreenshotDriver.noteLoaded("player")
             #endif
@@ -505,7 +513,7 @@ final class PlayerModel: NSObject {
         loadTask?.cancel()
         loadTask = Task {
             await self.load(item, sourceId: stream?.source.id, at: position, audio: audio, subtitle: subtitle, keepTracks: true)
-            if !wasPlaying { self.pause() }
+            if !wasPlaying && !self.inGroup { self.pause() }
         }
     }
 
@@ -524,6 +532,7 @@ final class PlayerModel: NSObject {
 
     /** Stop and close the player. */
     func close() {
+        graph.syncPlay.playerClosed()
         stopSession(report: true)
         discardPreload()
         graph.downloads.pauseForPlayback(false)
@@ -566,6 +575,11 @@ final class PlayerModel: NSObject {
 
     func play() {
         guard player.currentItem != nil else { return }
+        if inGroup {
+            if phase == .ended { graph.syncPlay.requestSeek(0) }
+            graph.syncPlay.requestUnpause()
+            return
+        }
         if phase == .ended {
             seek(to: 0, precise: true)
             phase = .ready
@@ -577,6 +591,10 @@ final class PlayerModel: NSObject {
     }
 
     func pause() {
+        if inGroup {
+            graph.syncPlay.requestPause()
+            return
+        }
         player.pause()
         reportProgress(event: "Pause")
     }
@@ -589,6 +607,12 @@ final class PlayerModel: NSObject {
     func seek(to seconds: Double, precise: Bool = true) {
         let target = max(0, min(seconds, clock.duration > 0 ? clock.duration - 0.5 : seconds))
         clock.position = target
+        if inGroup {
+            // Everyone goes there; the player moves when the group's command arrives.
+            graph.syncPlay.requestSeek(target)
+            updateSubtitles(at: target)
+            return
+        }
         let tolerance: CMTime = precise ? .zero : CMTime(seconds: 1.5, preferredTimescale: 600)
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
             guard finished else { return }
@@ -605,6 +629,10 @@ final class PlayerModel: NSObject {
     }
 
     func setSpeed(_ value: Double) {
+        if inGroup {
+            graph.messages.show("Everyone plays at 1× in a watch party.")
+            return
+        }
         var next = value
         if next > 2, player.currentItem?.canPlayFastForward == false {
             next = 2
@@ -618,7 +646,7 @@ final class PlayerModel: NSObject {
 
     /** Hold the screen: faster until let go. */
     func beginHold() {
-        guard !holding, isPlaying else { return }
+        guard !holding, isPlaying, !inGroup else { return }
         speedBeforeHold = speed
         holding = true
         holdLocked = false
@@ -977,7 +1005,8 @@ final class PlayerModel: NSObject {
         case "Recap", "Preview": mode = settings.skipRecap
         default: mode = .button
         }
-        if mode == .automatic {
+        // In a watch party, skipping is everyone's call: a button instead.
+        if mode == .automatic && !inGroup {
             skippedSegments.insert(current.id)
             if current.type == "Outro", nextEpisode != nil, current.end >= clock.duration - 5 {
                 showUpNext()
@@ -991,10 +1020,12 @@ final class PlayerModel: NSObject {
     /** Whether the skip button should show for the segment now. */
     var skipButtonShown: Bool {
         guard let segment = activeSegment, !skippedSegments.contains(segment.id), graph.settings.settings.showSkipButtons else { return false }
+        let grouped = inGroup
+        let button: (SkipMode) -> Bool = { $0 == .button || (grouped && $0 == .automatic) }
         switch segment.type {
-        case "Intro": return graph.settings.settings.skipIntro == .button
-        case "Outro": return graph.settings.settings.skipCredits == .button && !upNextShown
-        case "Recap", "Preview": return graph.settings.settings.skipRecap == .button
+        case "Intro": return button(graph.settings.settings.skipIntro)
+        case "Outro": return button(graph.settings.settings.skipCredits) && !upNextShown
+        case "Recap", "Preview": return button(graph.settings.settings.skipRecap)
         default: return true
         }
     }
@@ -1055,7 +1086,7 @@ final class PlayerModel: NSObject {
     }
 
     private func updateUpNext(at time: Double) {
-        guard nextEpisode != nil, !upNextDismissed, !upNextShown, graph.settings.settings.autoplayNext, clock.duration > 60 else { return }
+        guard !inGroup, nextEpisode != nil, !upNextDismissed, !upNextShown, graph.settings.settings.autoplayNext, clock.duration > 60 else { return }
         let countdown = Double(graph.settings.settings.upNextCountdown)
         let creditsStart = segments.first { $0.type == "Outro" && $0.end >= clock.duration - 5 }?.start
         let trigger = creditsStart ?? (clock.duration - max(countdown + 5, 25))
@@ -1092,6 +1123,11 @@ final class PlayerModel: NSObject {
     }
 
     func playNext() {
+        if inGroup {
+            countdownTask?.cancel()
+            graph.syncPlay.requestNext(fallback: nextEpisode.map { graph.library.current($0) })
+            return
+        }
         guard let next = nextEpisode else { return }
         countdownTask?.cancel()
         let library = graph.library
@@ -1174,11 +1210,19 @@ final class PlayerModel: NSObject {
     }
 
     func playPrevious() {
+        if inGroup {
+            graph.syncPlay.requestPrevious(fallback: previousEpisode.map { graph.library.current($0) })
+            return
+        }
         guard let previous = previousEpisode else { return }
         open(graph.library.current(previous), startTicks: graph.library.resumeTicks(previous), mediaSourceId: nil)
     }
 
     func playEpisode(_ episode: Item) {
+        if inGroup {
+            graph.syncPlay.requestEpisode(graph.library.current(episode))
+            return
+        }
         if let record = graph.downloads.record(episode.id), record.isDone {
             openOffline(record)
         } else {
@@ -1190,6 +1234,11 @@ final class PlayerModel: NSObject {
         phase = .ended
         isPlaying = false
         reportStopped()
+        if inGroup {
+            if graph.settings.settings.autoplayNext { graph.syncPlay.reachedEnd() }
+            showControls()
+            return
+        }
         if nextEpisode != nil, graph.settings.settings.autoplayNext {
             if !upNextShown { showUpNext() }
         } else {
@@ -1284,7 +1333,11 @@ final class PlayerModel: NSObject {
                     if !playing { self.controlsVisible = self.controlsVisible || self.phase == .ended }
                     NowPlaying.update(self, artwork: self.nowPlayingArtwork)
                 }
-                self.isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                if buffering != self.isBuffering {
+                    self.isBuffering = buffering
+                    self.graph.syncPlay.bufferingChanged(buffering)
+                }
             }
         })
         let center = NotificationCenter.default
@@ -1313,6 +1366,7 @@ final class PlayerModel: NSObject {
         maybePreload(at: seconds)
         ticks += 1
         if ticks % 20 == 0 { NowPlaying.update(self, artwork: nowPlayingArtwork) }
+        if inGroup { graph.syncPlay.tick() }
     }
 
     private func observeApp() {
@@ -1335,11 +1389,12 @@ final class PlayerModel: NSObject {
     private func enteredBackground() {
         guard item != nil else { return }
         if pipActive { return }
-        if graph.settings.settings.backgroundAudio && isPlaying {
+        // In a watch party the sound goes on, so this phone stays in step.
+        if (graph.settings.settings.backgroundAudio || inGroup) && isPlaying {
             // Keep the sound going with the picture detached.
             surface.playerLayer.player = nil
             detachedForBackground = true
-        } else if !(pip?.isPictureInPictureActive ?? false) && !graph.settings.settings.autoPiP {
+        } else if !(pip?.isPictureInPictureActive ?? false) && !graph.settings.settings.autoPiP && !inGroup {
             pause()
         }
         reportProgress(event: "TimeUpdate")
@@ -1350,6 +1405,65 @@ final class PlayerModel: NSObject {
             surface.playerLayer.player = player
             detachedForBackground = false
         }
+    }
+
+    // -------------------------------------------------- watching together --
+
+    /** Playing the watch party's title: the group decides when to play, pause and seek. */
+    var inGroup: Bool { graph.syncPlay.isFollowing }
+
+    /** Seeks the watch party asked for, still under way. */
+    @ObservationIgnored private var groupSeeks = 0
+
+    /** Exactly where playback is. */
+    var groupPosition: Double {
+        let seconds = player.currentTime().seconds
+        return seconds.isFinite ? seconds : clock.position
+    }
+
+    /** Actually moving (not paused, not waiting for data). */
+    var groupEnginePlaying: Bool { player.timeControlStatus == .playing }
+
+    /** Loaded, at its place and with enough data to play on: ready for the group. */
+    var groupSettled: Bool {
+        guard phase == .ready, readyHandled, groupSeeks == 0, let current = player.currentItem, current.status == .readyToPlay else { return false }
+        return current.isPlaybackLikelyToKeepUp || current.isPlaybackBufferFull
+    }
+
+    func groupPlay() {
+        guard player.currentItem != nil else { return }
+        if phase == .ended { phase = .ready }
+        speed = 1
+        player.defaultRate = 1
+        player.playImmediately(atRate: 1)
+        scheduleHide()
+    }
+
+    func groupPause() {
+        player.pause()
+    }
+
+    func groupSeek(to seconds: Double, then done: (() -> Void)? = nil) {
+        let target = max(0, clock.duration > 0 ? min(seconds, clock.duration) : seconds)
+        clock.position = target
+        groupSeeks += 1
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.groupSeeks = max(0, self.groupSeeks - 1)
+                done?()
+            }
+        }
+        if phase == .ended { phase = .ready }
+        upNextDismissed = false
+        if upNextShown { hideUpNext() }
+        updateSubtitles(at: target)
+    }
+
+    /** A little faster or slower for a moment, to catch up with the group (1 for normal). */
+    func groupRate(_ rate: Double) {
+        guard player.timeControlStatus != .paused else { return }
+        player.rate = Float(max(0.5, min(1.5, rate)))
     }
 
     // ------------------------------------------------------------- PiP --

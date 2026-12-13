@@ -48,6 +48,7 @@ struct MainUI: View {
         }
         .animation(theme.ease, value: graph.messages.current)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            graph.syncPlay.appBecameActive()
             graph.updates.checkInBackground()
             graph.downloads.syncWatched()
             Task { await graph.downloads.keepNextEpisodes() }
@@ -57,6 +58,12 @@ struct MainUI: View {
         .sheet(item: Binding(get: { ui.update }, set: { ui.update = $0 })) { release in
             UpdateScreen(release: release)
                 .environment(\.kinema, theme)
+        }
+        .sheet(item: Binding(get: { ui.watchTogether }, set: { ui.watchTogether = $0 })) { request in
+            WatchTogetherSheet(request: request)
+                .environment(\.kinema, theme)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.regularMaterial)
         }
         .sheet(isPresented: Binding(get: { ui.downloadPrompt != nil }, set: { if !$0 { ui.downloadPrompt = nil } })) {
             DownloadOptionsSheet(items: ui.downloadPrompt ?? [], replacing: ui.downloadReplaces) { ui.downloadPrompt = nil }
@@ -170,7 +177,10 @@ private struct FloatingChrome: View {
         let ui = AppGraph.shared.ui
         let searching = ui.tab == .search
         VStack(spacing: 8) {
-        if !typing { DownloadIndicator() }
+        if !typing {
+            WatchPartyIndicator()
+            DownloadIndicator()
+        }
         HStack(spacing: 10) {
             if searching {
                 // The tabs fold into one round button that goes back where you came from...
@@ -453,9 +463,12 @@ private struct FloatingDownloads: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
-                DownloadIndicator()
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                VStack(spacing: 8) {
+                    WatchPartyIndicator()
+                    DownloadIndicator()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
             }
         } else {
             content

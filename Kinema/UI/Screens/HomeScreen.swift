@@ -59,7 +59,14 @@ struct HomeScreen: View {
         }
         .ignoresSafeArea(edges: heroShown ? .top : [])
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .topTrailing) { AccountButton().padding(.trailing, 16).padding(.top, 4) }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 10) {
+                WatchTogetherButton()
+                AccountButton()
+            }
+            .padding(.trailing, 16)
+            .padding(.top, 4)
+        }
         .refreshable { await load() }
         .kinemaScreen()
         .task(id: "\(graph.auth.generation)-\(graph.library.version)") { await load() }

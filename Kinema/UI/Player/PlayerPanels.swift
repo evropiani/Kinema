@@ -72,6 +72,7 @@ struct PanelHost: View {
         case .quality: return "Quality"
         case .subtitleStyle: return "Subtitle Style"
         case .onlineSubtitles: return "Find Subtitles"
+        case .watchTogether: return "Watch Together"
         }
     }
 
@@ -86,6 +87,7 @@ struct PanelHost: View {
         case .quality: QualityPanel()
         case .subtitleStyle: SubtitleStylePanel()
         case .onlineSubtitles: OnlineSubtitlePanel()
+        case .watchTogether: WatchTogetherPanel()
         }
     }
 }

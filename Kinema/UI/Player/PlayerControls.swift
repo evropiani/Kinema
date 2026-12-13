@@ -43,8 +43,11 @@ struct PlayerControls: View {
 }
 
 private struct TopBar: View {
+    @Environment(\.kinema) private var theme
+
     var body: some View {
         let player = AppGraph.shared.player
+        let sync = AppGraph.shared.syncPlay
         let item = player.item
         HStack(alignment: .center, spacing: 14) {
             ControlButton(icon: "xmark", label: "Close") { player.close() }
@@ -59,6 +62,12 @@ private struct TopBar: View {
                     Text(item.name)
                         .font(.system(size: 17, weight: .bold))
                         .lineLimit(1)
+                    if player.inGroup, let group = sync.group {
+                        Text(group.state == .waiting ? "Waiting for everyone…" : "Watch party · \(group.participants.count) watching")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(theme.colors.accent)
+                            .lineLimit(1)
+                    }
                 }
             }
             Spacer(minLength: 8)
@@ -67,6 +76,10 @@ private struct TopBar: View {
                     .font(.system(size: 15))
                     .opacity(0.7)
                     .accessibilityLabel("Playing the download")
+            }
+            if AppGraph.shared.auth.client != nil {
+                ControlButton(icon: player.inGroup ? "person.2.fill" : "person.2", label: "Watch together") { player.panel = .watchTogether }
+                    .foregroundStyle(player.inGroup ? theme.colors.accent : .white)
             }
             AirPlayButton()
                 .frame(width: 40, height: 40)

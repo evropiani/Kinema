@@ -35,6 +35,20 @@ jobs:
         run: swift test --package-path KinemaCore 2>&1 | tee tests.log | grep -E "error:|failed|passed|Executed" ; exit ${PIPESTATUS[0]}
         shell: bash
 
+      # A watch party (SyncPlay) between two test devices on Jellyfin's demo
+      # server: the server's side of the handshake the player relies on.
+      - name: Watch party against the demo server
+        if: github.ref != 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          KINEMA_LIVE_SERVER: https://demo.jellyfin.org/stable
+          KINEMA_LIVE_USER: demo
+        run: |
+          set -o pipefail
+          swift test --package-path KinemaCore --filter LiveSyncPlayTests 2>&1 | tail -120
+        shell: bash
+
       - name: Build (simulator, debug)
         if: github.ref != 'refs/heads/main'
         run: |
@@ -99,7 +113,7 @@ jobs:
             xcrun simctl spawn "$UDID" log show --last 20m --style compact --predicate 'process == "Kinema"' > "shots/${prefix}log.txt" 2>&1 || true
             xcrun simctl shutdown "$UDID" || true
           }
-          shoot 26 "" welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player player player-controls player-portrait downloads downloads-paused
+          shoot 26 "" welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player player player-controls player-portrait downloads downloads-paused watch party party-panel
           shoot 18 "ios18-" home lens library movie
           LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused
 

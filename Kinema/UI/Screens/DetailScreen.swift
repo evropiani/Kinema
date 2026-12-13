@@ -336,6 +336,11 @@ struct DetailScreen: View {
             if item.kind == .episode {
                 Button { graph.actions.openSeries(of: item) } label: { Label("Go to \(item.seriesName ?? "series")", systemImage: "tv") }
             }
+            if target != nil || item.isPlayable {
+                Button { graph.actions.watchTogether(target ?? item) } label: {
+                    Label(graph.syncPlay.isActive ? "Watch party" : "Watch together", systemImage: "person.2")
+                }
+            }
             if let url = webURL(item) {
                 ShareLink(item: url) { Label("Share link", systemImage: "square.and.arrow.up") }
                 Link(destination: url) { Label("Open in Jellyfin Web", systemImage: "safari") }

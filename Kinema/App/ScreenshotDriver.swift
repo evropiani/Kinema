@@ -186,6 +186,27 @@ enum ScreenshotDriver {
                 graph.player.controlsVisible = true
             }
             return "player"
+        case "watch":
+            actions.selectTab(.home)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            actions.watchTogether(await first(["Movie"], backdrop: true))
+            return nil
+        case "party", "party-panel":
+            // A watch party of one, started with a film: the group starts it, then the player shows it.
+            actions.selectTab(.home)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if let movie = await first(["Movie"], backdrop: true) {
+                await graph.syncPlay.create(startingWith: movie, startTicks: Ticks.from(300))
+            }
+            Task { @MainActor in
+                await waitFor("player", seconds: 40)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                let sync = graph.syncPlay
+                note = "group=\(sync.group?.name ?? "none") state=\(sync.group?.state.rawValue ?? "-") following=\(graph.player.inGroup) playing=\(graph.player.isPlaying) at=\(Int(graph.player.clock.position))s"
+                graph.player.controlsVisible = true
+                if screen == "party-panel" { graph.player.panel = .watchTogether }
+            }
+            return "player"
         case "player", "player-controls":
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -207,9 +228,13 @@ enum ScreenshotDriver {
         }
     }
 
-    private static func mark(_ screen: String, _ note: String) {
+    /** More to say about the screen, written with its mark. */
+    private static var note: String?
+
+    private static func mark(_ screen: String, _ text: String) {
         guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        try? note.write(to: documents.appendingPathComponent("kinema-ready-\(screen)"), atomically: true, encoding: .utf8)
+        let full = [text, note].compactMap { $0 }.joined(separator: " · ")
+        try? full.write(to: documents.appendingPathComponent("kinema-ready-\(screen)"), atomically: true, encoding: .utf8)
     }
 }
 #endif

@@ -900,10 +900,13 @@ struct UserPolicy: Codable, Hashable {
     var enableContentDownloading: Bool?
     var enableSubtitleManagement: Bool?
     var enableMediaPlayback: Bool?
+    /** SyncPlay: "CreateAndJoinGroups", "JoinGroups" or "None". */
+    var syncPlayAccess: String?
 
     enum CodingKeys: String, CodingKey {
         case isAdministrator = "IsAdministrator", enableContentDownloading = "EnableContentDownloading"
         case enableSubtitleManagement = "EnableSubtitleManagement", enableMediaPlayback = "EnableMediaPlayback"
+        case syncPlayAccess = "SyncPlayAccess"
     }
 
     init(from decoder: Decoder) throws {
@@ -912,7 +915,14 @@ struct UserPolicy: Codable, Hashable {
         enableContentDownloading = c.lenient(Bool.self, .enableContentDownloading)
         enableSubtitleManagement = c.lenient(Bool.self, .enableSubtitleManagement)
         enableMediaPlayback = c.lenient(Bool.self, .enableMediaPlayback)
+        syncPlayAccess = c.lenient(String.self, .syncPlayAccess)
     }
+
+    /** Whether this user may start watch parties (servers that don't say allow it). */
+    var canCreateSyncPlayGroups: Bool { syncPlayAccess == nil || syncPlayAccess == "CreateAndJoinGroups" }
+
+    /** Whether this user may join watch parties. */
+    var canJoinSyncPlayGroups: Bool { syncPlayAccess != "None" }
 }
 
 struct UserDto: Codable, Hashable, Identifiable {
