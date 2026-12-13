@@ -105,9 +105,54 @@ final class AppUI {
     /** Whether the welcome has been seen. */
     private(set) var welcomed = UserDefaults.standard.bool(forKey: "ui.welcomed")
 
-    func finishWelcome() {
+    /** [newcomer]: someone new, with nothing to compare this version with. */
+    func finishWelcome(newcomer: Bool = true) {
         UserDefaults.standard.set(true, forKey: "ui.welcomed")
+        if newcomer { UserDefaults.standard.set(appVersion, forKey: Self.whatsNewKey) }
         welcomed = true
+    }
+
+    private static let whatsNewKey = "ui.whatsNewSeen"
+
+    /** The version that ran before this one, read before this launch writes over it. */
+    private static let previousVersion: String? = {
+        let previous = UserDefaults.standard.string(forKey: "ui.lastVersion")
+        UserDefaults.standard.set(appVersion, forKey: "ui.lastVersion")
+        return previous
+    }()
+
+    /**
+     * The version whose news this person has seen: as recorded, or the last
+     * one that ran, or, for an update from a version that recorded neither
+     * (1.6.0 and older), 1.6.0.
+     */
+    var whatsNewSeen: String? {
+        if let seen = UserDefaults.standard.string(forKey: Self.whatsNewKey) { return seen }
+        if let previous = Self.previousVersion, previous != appVersion { return previous }
+        return welcomed ? "1.6.0" : nil
+    }
+
+    /** What's new: open on the first start after an update, with everything since the version last seen. */
+    var whatsNew = false
+
+    func checkWhatsNew() {
+        _ = Self.previousVersion
+        #if DEBUG
+        // CI's screenshots open it only for their own "whatsnew" picture.
+        if ProcessInfo.processInfo.environment["KINEMA_SCREEN"] != nil { return }
+        #endif
+        let seen = whatsNewSeen
+        guard welcomed, seen != appVersion else { return }
+        if WhatsNew.pages(since: seen).isEmpty {
+            UserDefaults.standard.set(appVersion, forKey: Self.whatsNewKey)
+        } else {
+            whatsNew = true
+        }
+    }
+
+    func finishWhatsNew() {
+        UserDefaults.standard.set(appVersion, forKey: Self.whatsNewKey)
+        whatsNew = false
     }
 
     /** The pages open on top of the current tab's start page. */

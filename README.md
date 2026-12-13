@@ -95,7 +95,9 @@ features you'd expect from the best paid video players, for free.
   search button); on iOS 17 and 18 Kinema draws a floating glass bar that
   behaves the same way.
 - **Updates from inside the app**: Kinema tells you about new versions,
-  shows what's new, and hands the update to SideStore or AltStore.
+  shows what's new, and hands the update to SideStore or AltStore. After
+  updating, a What's new page shows once what changed since the version you
+  had.
 
 ## Getting it
 

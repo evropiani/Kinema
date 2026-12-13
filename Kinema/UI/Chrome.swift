@@ -53,8 +53,17 @@ struct MainUI: View {
             graph.downloads.syncWatched()
             Task { await graph.downloads.keepNextEpisodes() }
         }
-        .task { graph.updates.checkInBackground() }
+        .task {
+            graph.updates.checkInBackground()
+            // A moment after opening, so it slides up over the app rather than with it.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            ui.checkWhatsNew()
+        }
         .animation(theme.ease, value: graph.updates.available?.version)
+        .sheet(isPresented: $ui.whatsNew, onDismiss: { ui.finishWhatsNew() }) {
+            WhatsNewScreen { ui.finishWhatsNew() }
+                .environment(\.kinema, theme)
+        }
         .sheet(item: Binding(get: { ui.update }, set: { ui.update = $0 })) { release in
             UpdateScreen(release: release)
                 .environment(\.kinema, theme)

@@ -1,0 +1,150 @@
+import SwiftUI
+
+struct WhatsNewItem: Identifiable {
+    let icon: String
+    let title: String
+    let text: String
+    var id: String { title }
+}
+
+/**
+ * What each version brings, shown once on the first start after updating to
+ * it. Add an entry with every update; a version without one shows its
+ * release notes instead.
+ */
+enum WhatsNew {
+    static let notes: [String: [WhatsNewItem]] = [
+        "1.7.0": [
+            WhatsNewItem(
+                icon: "person.2.fill",
+                title: "Watch together",
+                text: "Start a watch party with the round button beside your account on Home, from a title's ••• menu, or from the player. Play, pause, skipping and the next episode happen for everyone at once. Others join from Kinema, the Jellyfin web app or Jellyfin's Android apps, with their own account on your server."
+            ),
+            WhatsNewItem(
+                icon: "plus.circle.fill",
+                title: "Request what's missing",
+                text: "Connect Jellyseerr or Seerr in Settings → Requests, with your Jellyfin account. What your server doesn't have then shows up under your search results: tap a film to request it, or choose a show's seasons."
+            ),
+            WhatsNewItem(
+                icon: "checklist",
+                title: "Your requests",
+                text: "Settings → Requests shows where each request stands, and you can withdraw one that's still waiting. A show's ••• menu requests its missing seasons."
+            ),
+            WhatsNewItem(
+                icon: "sparkles",
+                title: "What's new",
+                text: "This page, once after every update. Settings → About → What's new opens it again."
+            ),
+        ],
+    ]
+
+    static func items(for version: String) -> [WhatsNewItem] { notes[version] ?? [] }
+
+    /**
+     * Everything since [seen], newest first: this version's page, then each
+     * release in between from its release notes. With [seen] unknown, this
+     * version only.
+     */
+    static func pages(since seen: String?) -> [WhatsNewPage] {
+        var out: [WhatsNewPage] = []
+        let current = items(for: appVersion)
+        if !current.isEmpty {
+            out.append(WhatsNewPage(version: appVersion, items: current, notes: nil))
+        } else if let entry = RELEASE_LOG.first(where: { $0.version == appVersion }) {
+            out.append(WhatsNewPage(version: appVersion, items: [], notes: entry.notes))
+        }
+        guard let seen else { return out }
+        for entry in RELEASE_LOG where entry.version != appVersion
+            && Versions.isNewer(entry.version, than: seen)
+            && !Versions.isNewer(entry.version, than: appVersion) {
+            out.append(WhatsNewPage(version: entry.version, items: [], notes: entry.notes))
+        }
+        return out
+    }
+}
+
+/** One version on the What's new page. */
+struct WhatsNewPage: Identifiable {
+    let version: String
+    /** The rows with icons, for a version that has them. */
+    let items: [WhatsNewItem]
+    /** Otherwise its release notes. */
+    let notes: String?
+    var id: String { version }
+}
+
+/**
+ * The page itself: this version's changes, then those of every release since
+ * the one you last saw, and one button.
+ */
+struct WhatsNewScreen: View {
+    @Environment(\.kinema) private var theme
+    let onDone: () -> Void
+
+    var body: some View {
+        let c = theme.colors
+        let pages = WhatsNew.pages(since: AppGraph.shared.ui.whatsNewSeen)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("What's new in Kinema")
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(c.ink)
+                    Text(pages.count > 1 ? "Version \(appVersion), and everything since \(pages.last?.version ?? appVersion)" : "Version \(appVersion)")
+                        .font(KFont.bodyMedium)
+                        .foregroundStyle(c.ink3)
+                }
+                .padding(.top, 32)
+                ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                    if index > 0 {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if index == 1 {
+                                Text("Also new since you last updated")
+                                    .font(KFont.bodySmall.weight(.semibold))
+                                    .foregroundStyle(c.accent)
+                            }
+                            Text("Kinema \(page.version)")
+                                .font(.title2.bold())
+                                .foregroundStyle(c.ink)
+                        }
+                        .padding(.top, 8)
+                    }
+                    ForEach(page.items) { item in
+                        HStack(alignment: .top, spacing: 16) {
+                            Image(systemName: item.icon)
+                                .font(.title2)
+                                .foregroundStyle(c.accent)
+                                .frame(width: 36)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.headline)
+                                    .foregroundStyle(c.ink)
+                                Text(item.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(c.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if let notes = page.notes {
+                        ReleaseNotesView(markdown: notes)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            WideButton(title: "Continue", icon: "checkmark", prominent: true, action: onDone)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .background(c.background)
+        }
+        .background(c.background)
+    }
+}

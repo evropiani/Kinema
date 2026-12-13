@@ -986,6 +986,15 @@ private struct AboutPage: View {
             }
             Section("Updates") {
                 Button {
+                    graph.ui.whatsNew = true
+                } label: {
+                    HStack {
+                        Text("What's new")
+                        Spacer()
+                        Text(appVersion).foregroundStyle(theme.colors.ink3)
+                    }
+                }
+                Button {
                     Task {
                         let result = await updates.checkNow()
                         if case .available(let release) = result { graph.ui.update = release }

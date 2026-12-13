@@ -33,7 +33,7 @@ final class AppGraph {
             self.ui.resetPaths()
             self.downloads.reload()
         }
-        if !auth.profiles.isEmpty && !ui.welcomed { ui.finishWelcome() }
+        if !auth.profiles.isEmpty && !ui.welcomed { ui.finishWelcome(newcomer: false) }
         downloads.start()
         Task { await auth.refreshUser() }
     }
