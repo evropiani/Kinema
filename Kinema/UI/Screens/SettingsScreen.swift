@@ -46,6 +46,9 @@ struct SettingsScreen: View {
                 link(.storage, "Storage", "internaldrive.fill", 0x636366)
             }
             Section {
+                link(.requests, "Requests", "plus.circle.fill", 0x4BB38A)
+            }
+            Section {
                 link(.about, "About Kinema", "info.circle.fill", 0xE8590C)
             }
         }
@@ -87,6 +90,7 @@ struct SettingsPageView: View {
             case .capture: CapturePage()
             case .downloads: DownloadsPage()
             case .storage: StoragePage()
+            case .requests: RequestsPage()
             case .about: AboutPage()
             }
         }

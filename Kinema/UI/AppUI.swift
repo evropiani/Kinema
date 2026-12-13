@@ -50,7 +50,7 @@ enum Route: Hashable {
 }
 
 enum SettingsPage: String, Hashable, CaseIterable {
-    case accounts, general, appearance, home, playback, gestures, subtitles, capture, downloads, storage, about
+    case accounts, general, appearance, home, playback, gestures, subtitles, capture, downloads, storage, requests, about
 }
 
 /** Playing on mobile data, waiting to be confirmed. */
@@ -99,6 +99,8 @@ final class AppUI {
     var cellularPrompt: PendingPlay?
     /** Watching together: the parties to join, or the one you're in. */
     var watchTogether: WatchTogetherRequest?
+    /** Requesting a film or show through Seerr. */
+    var requesting: SeerrTitle?
 
     /** Whether the welcome has been seen. */
     private(set) var welcomed = UserDefaults.standard.bool(forKey: "ui.welcomed")

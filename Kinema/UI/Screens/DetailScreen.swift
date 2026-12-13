@@ -336,6 +336,13 @@ struct DetailScreen: View {
             if item.kind == .episode {
                 Button { graph.actions.openSeries(of: item) } label: { Label("Go to \(item.seriesName ?? "series")", systemImage: "tv") }
             }
+            if graph.requests.isSetUp, item.kind == .series, let tmdb = item.tmdbId.flatMap({ Int($0) }) {
+                Button {
+                    graph.ui.requesting = SeerrTitle(tmdbId: tmdb, kind: .tv, name: item.name)
+                } label: {
+                    Label("Request missing seasons", systemImage: "plus.circle")
+                }
+            }
             if target != nil || item.isPlayable {
                 Button { graph.actions.watchTogether(target ?? item) } label: {
                     Label(graph.syncPlay.isActive ? "Watch party" : "Watch together", systemImage: "person.2")

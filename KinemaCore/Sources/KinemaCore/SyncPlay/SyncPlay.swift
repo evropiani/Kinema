@@ -56,9 +56,12 @@ enum ServerDate {
 
     /** As the server reads it, to the millisecond: "2026-12-13T15:48:54.123Z". */
     static func format(_ date: Date) -> String {
-        let c = utc.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        let whole = utc.date(from: c) ?? date
-        let millis = max(0, min(999, Int((date.timeIntervalSince(whole) * 1000).rounded(.down))))
+        // Whole milliseconds first, so 05.678 isn't written as 05.677.
+        let total = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        var seconds = total / 1000
+        var millis = Int(total % 1000)
+        if millis < 0 { millis += 1000; seconds -= 1 }
+        let c = utc.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date(timeIntervalSince1970: TimeInterval(seconds)))
         return String(
             format: "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
             c.year ?? 1970, c.month ?? 1, c.day ?? 1, c.hour ?? 0, c.minute ?? 0, c.second ?? 0, millis

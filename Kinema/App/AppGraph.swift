@@ -22,11 +22,13 @@ final class AppGraph {
     private(set) lazy var player = PlayerModel(graph: self)
     private(set) lazy var actions = AppActions(graph: self)
     private(set) lazy var syncPlay = SyncPlayManager(graph: self)
+    private(set) lazy var requests = RequestsStore(graph: self)
 
     private init() {
-        _ = (library, downloads, player, actions, syncPlay)
+        _ = (library, downloads, player, actions, syncPlay, requests)
         auth.observeActive { [unowned self] _ in
             self.syncPlay.accountChanged()
+            self.requests.reload()
             self.library.reset()
             self.ui.resetPaths()
             self.downloads.reload()

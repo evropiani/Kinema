@@ -12,6 +12,8 @@ struct SearchScreen: View {
     @State private var people: [Item] = []
     @State private var collections: [Item] = []
     @State private var genres: [Item] = []
+    /** What Seerr found that isn't on the server, to request. */
+    @State private var requestable: [SeerrTitle] = []
     @State private var searching = false
     @State private var searched = ""
     @State private var recent: [String] = UserDefaults.standard.stringArray(forKey: "search.recent") ?? []
@@ -26,7 +28,21 @@ struct SearchScreen: View {
                 } else if searching && searched != query {
                     LoadingView()
                 } else if nothingFound {
-                    EmptyState(icon: "magnifyingglass", title: "No results", message: "Nothing on your server matches “\(query)”.")
+                    if requestable.isEmpty {
+                        let requests = graph.requests
+                        if requests.isSetUp {
+                            EmptyState(icon: "magnifyingglass", title: "No results", message: "Nothing on your server or on Seerr matches “\(query)”.")
+                        } else {
+                            EmptyState(icon: "magnifyingglass", title: "No results", message: "Nothing on your server matches “\(query)”. With Jellyseerr or Seerr, you can request what's missing.") {
+                                Pill(requests.needsSignIn ? "Sign in to Seerr" : "Set up requests", icon: "plus.circle", accent: true) {
+                                    graph.actions.navigate(.settings(.requests))
+                                }
+                            }
+                        }
+                    } else {
+                        EmptyState(icon: "magnifyingglass", title: "Not on your server", message: "Nothing on your server matches “\(query)”, but you can request it.")
+                        RequestShelf(titles: requestable)
+                    }
                 } else {
                     results
                 }
@@ -68,6 +84,7 @@ struct SearchScreen: View {
             .padding(.top, 10)
         }
         MediaShelf(title: "Collections", icon: "square.stack.fill", items: collections, cardWidth: theme.posterWidth) { PosterCard(item: $0) }
+        RequestShelf(titles: requestable)
     }
 
     private var browse: some View {
@@ -154,8 +171,11 @@ struct SearchScreen: View {
         async let episodesLoad = items(["Episode"], limit: 16)
         async let collectionsLoad = items(["BoxSet"], limit: 12)
         async let peopleLoad = (try? await client.persons(searchTerm: query, limit: 16)) ?? []
+        async let requestLoad = findRequestable(query)
         let found = await (moviesLoad, showsLoad, episodesLoad, collectionsLoad, peopleLoad)
+        let missing = await requestLoad
         guard !Task.isCancelled else { return }
+        requestable = missing
         movies = found.0
         shows = found.1
         episodes = found.2
@@ -167,6 +187,14 @@ struct SearchScreen: View {
         #if DEBUG
         ScreenshotDriver.noteLoaded("found")
         #endif
+    }
+
+    /** Seerr's matches that aren't on the server (when requests are set up). */
+    private func findRequestable(_ query: String) async -> [SeerrTitle] {
+        let requests = AppGraph.shared.requests
+        guard requests.isSetUp, query.count >= 2 else { return [] }
+        let found = (try? await requests.search(query)) ?? []
+        return found.filter { $0.status != .available }
     }
 
     private func remember(_ query: String) {

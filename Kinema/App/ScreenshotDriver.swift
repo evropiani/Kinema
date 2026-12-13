@@ -147,7 +147,7 @@ enum ScreenshotDriver {
         case "settings":
             actions.selectTab(.settings)
             return nil
-        case "settings-general", "settings-appearance", "settings-playback", "settings-player", "settings-accounts":
+        case "settings-general", "settings-appearance", "settings-playback", "settings-player", "settings-accounts", "settings-requests":
             actions.selectTab(.settings)
             try? await Task.sleep(nanoseconds: 600_000_000)
             let page: SettingsPage = switch screen {
@@ -155,6 +155,7 @@ enum ScreenshotDriver {
             case "settings-appearance": .appearance
             case "settings-playback": .playback
             case "settings-accounts": .accounts
+            case "settings-requests": .requests
             default: .gestures
             }
             actions.navigate(.settings(page))

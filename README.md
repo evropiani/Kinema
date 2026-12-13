@@ -66,6 +66,16 @@ features you'd expect from the best paid video players, for free.
   downloaded by itself, and an icon by each title says whether it's
   downloaded, whole or in part. What you watch offline is sent to the server once you're
   back online.
+- **Watch together** with Jellyfin's SyncPlay: start a watch party from
+  Home, a title's menu or the player, and everyone in it (in Kinema, the
+  Jellyfin web app or Jellyfin's Android apps) plays, pauses, seeks and
+  moves to the next episode at the same moment. Kinema stays in step by
+  playing a touch faster or slower for a moment, and waits for whoever is
+  still buffering.
+- **Requests** through [Jellyseerr or Seerr](https://github.com/seerr-team/seerr),
+  signed in with your Jellyfin account: what your server doesn't have shows
+  up under your search results, films are requested with one tap and shows
+  season by season, and Settings → Requests shows where each request stands.
 - **Settings for everything**, modelled on VidHub's: hide spoilers, default
   sorting, a prompt before streaming on mobile data, the maximum cache,
   decoding switches, when the controls hide, landscape by default, seek

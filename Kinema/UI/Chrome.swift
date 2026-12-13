@@ -59,6 +59,12 @@ struct MainUI: View {
             UpdateScreen(release: release)
                 .environment(\.kinema, theme)
         }
+        .sheet(item: Binding(get: { ui.requesting }, set: { ui.requesting = $0 })) { title in
+            RequestSheet(seed: title)
+                .environment(\.kinema, theme)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.regularMaterial)
+        }
         .sheet(item: Binding(get: { ui.watchTogether }, set: { ui.watchTogether = $0 })) { request in
             WatchTogetherSheet(request: request)
                 .environment(\.kinema, theme)
