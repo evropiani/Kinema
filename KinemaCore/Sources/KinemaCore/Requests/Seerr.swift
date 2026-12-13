@@ -411,7 +411,14 @@ final class SeerrClient: @unchecked Sendable {
         switch http.statusCode {
         case 200..<300: return data
         case 401: throw SeerrError.signedOut
-        case 403: throw SeerrError.notAllowed(Self.message(data))
+        case 403:
+            // Seerr answers 403 both when the session is gone and when the
+            // user may not do this; asking who we are tells them apart.
+            if path == "/auth/me" { throw SeerrError.signedOut }
+            if let answer = try? await send("GET", "/auth/me"), answer.1.statusCode == 401 || answer.1.statusCode == 403 {
+                throw SeerrError.signedOut
+            }
+            throw SeerrError.notAllowed(Self.message(data))
         default: throw SeerrError.server(http.statusCode, Self.message(data))
         }
     }

@@ -220,3 +220,56 @@ jobs:
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/build-source.py" \
             https://raw.githubusercontent.com/evropiani/Kultr_iOS/main/.github/scripts/build-source.py
           python3 "$RUNNER_TEMP/build-source.py"
+
+  # Requests against a real Seerr on branches: Jellyfin and Seerr run in
+  # containers, Seerr is set up with Jellyfin's admin, and the test signs in
+  # as a second Jellyfin user. The passwords are made on the runner.
+  requests:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Jellyfin and Seerr
+        run: |
+          set -euo pipefail
+          ADMIN_PW=$(openssl rand -hex 12); FRIEND_PW=$(openssl rand -hex 12)
+          echo "::add-mask::$ADMIN_PW"; echo "::add-mask::$FRIEND_PW"
+          echo "KINEMA_SEERR_PASSWORD=$FRIEND_PW" >> "$GITHUB_ENV"
+          docker run -d --name jellyfin --network host jellyfin/jellyfin:latest
+          docker run -d --name seerr --network host --init ghcr.io/seerr-team/seerr:latest \
+            || docker run -d --name seerr --network host --init fallenbagel/jellyseerr:latest
+          J=http://localhost:8096
+          for i in $(seq 1 90); do curl -fs $J/System/Info/Public >/dev/null && break; sleep 2; done
+          curl -fsS $J/System/Info/Public | jq -c '{Version, StartupWizardCompleted}'
+          JSON='Content-Type: application/json'
+          curl -fsS -X POST $J/Startup/Configuration -H "$JSON" -d '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}'
+          curl -fsS $J/Startup/User > /dev/null
+          curl -fsS -X POST $J/Startup/User -H "$JSON" -d "{\"Name\":\"admin\",\"Password\":\"$ADMIN_PW\"}"
+          curl -fsS -X POST $J/Startup/RemoteAccess -H "$JSON" -d '{"EnableRemoteAccess":true,"EnableAutomaticPortMapping":false}'
+          curl -fsS -X POST $J/Startup/Complete
+          AUTH='MediaBrowser Client="Kinema CI", Device="CI", DeviceId="kinema-ci", Version="1.0"'
+          TOKEN=$(curl -fsS -X POST $J/Users/AuthenticateByName -H "Authorization: $AUTH" -H "$JSON" -d "{\"Username\":\"admin\",\"Pw\":\"$ADMIN_PW\"}" | jq -r .AccessToken)
+          echo "::add-mask::$TOKEN"
+          curl -fsS -X POST $J/Users/New -H "Authorization: $AUTH, Token=\"$TOKEN\"" -H "$JSON" -d "{\"Name\":\"friend\",\"Password\":\"$FRIEND_PW\"}" | jq -c '{Name}'
+          S=http://localhost:5055/api/v1
+          for i in $(seq 1 90); do curl -fs $S/status >/dev/null && break; sleep 2; done
+          curl -fsS $S/status | jq -c '{version}'
+          curl -fsS -c seerr.jar -X POST $S/auth/jellyfin -H "$JSON" \
+            -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\",\"hostname\":\"localhost\",\"port\":8096,\"useSsl\":false,\"urlBase\":\"\",\"email\":\"admin@example.com\",\"serverType\":2}" \
+            | jq -c '{id, permissions}'
+          curl -fsS -b seerr.jar -X POST $S/settings/initialize | jq -c '{initialized}'
+          rm -f seerr.jar
+
+      - name: Requests against Seerr
+        env:
+          KINEMA_SEERR_SERVER: http://localhost:5055
+          KINEMA_SEERR_USER: friend
+        run: |
+          swift --version
+          swift test --package-path KinemaCore --filter LiveSeerrTests 2>&1 | tail -80; exit ${PIPESTATUS[0]}
+
+      - name: Seerr log
+        if: always()
+        run: docker logs seerr 2>&1 | tail -80
