@@ -1027,11 +1027,14 @@ private struct AboutPage: View {
                 Link(destination: URL(string: "https://github.com/\(UpdateChecker.repository)/issues")!) {
                     Label("Report a problem", systemImage: "exclamationmark.bubble")
                 }
-                Link(destination: URL(string: "https://kultr.cc")!) {
+                Link(destination: URL(string: "https://evropiani.com/Kinema/")!) {
+                    Label("Website", systemImage: "globe")
+                }
+                Link(destination: URL(string: "https://evropiani.com/Kultr/")!) {
                     Label("Kultr, for your music", systemImage: "music.note")
                 }
             } footer: {
-                Text("Free and open source under the Apache License 2.0. Kinema talks only to your own Jellyfin server (and to GitHub, to look for updates).")
+                Text("Free and open source under the Apache License 2.0. Kinema talks only to your own Jellyfin server (and to GitHub and evropiani.com, to look for updates and announcements).")
             }
         }
         .navigationTitle("About")

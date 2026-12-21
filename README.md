@@ -4,7 +4,7 @@
 
 A native iPhone and iPad client for [Jellyfin](https://jellyfin.org): your
 films and shows, browsed in a quiet, warm look and played in a player made
-for watching. It has the look and feel of [Kultr](https://kultr.cc) (cream
+for watching. It has the look and feel of [Kultr](https://evropiani.com/Kultr/) (cream
 and charcoal pages, one orange, liquid glass that floats over them) and the
 features you'd expect from the best paid video players, for free.
 
