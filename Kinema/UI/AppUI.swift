@@ -235,7 +235,14 @@ final class AppActions {
      */
     func play(_ item: Item, fromStart: Bool? = nil, mediaSourceId: String? = nil) {
         Task {
-            guard let target = await playable(for: item) else {
+            let found: Item?
+            do {
+                found = try await playable(for: item)
+            } catch {
+                messages.error("Couldn't play this. \(JellyfinError.from(error).localizedDescription)")
+                return
+            }
+            guard let target = found else {
                 messages.show("Nothing to play here yet.")
                 return
             }
@@ -280,21 +287,21 @@ final class AppActions {
     }
 
     /** What playing [item] means: itself, or the right episode or film inside it. */
-    private func playable(for item: Item) async -> Item? {
+    private func playable(for item: Item) async throws -> Item? {
         if item.isPlayable { return item }
-        guard let client = graph.auth.client else { return nil }
+        guard let client = graph.auth.client else { throw JellyfinError.network("You're not signed in.") }
         switch item.kind {
         case .series:
             if let next = try? await client.nextUp(seriesId: item.id, limit: 1).first { return next }
-            return try? await client.episodes(seriesId: item.id, limit: 1).first
+            return try await client.episodes(seriesId: item.id, limit: 1).first
         case .season:
-            let episodes = (try? await client.episodes(seriesId: item.seriesId ?? item.parentId ?? "", seasonId: item.id)) ?? []
+            let episodes = try await client.episodes(seriesId: item.seriesId ?? item.parentId ?? "", seasonId: item.id)
             return episodes.first { !graph.library.isPlayed($0) } ?? episodes.first
         default:
             var query = ItemQuery(parentId: item.id, includeTypes: ["Movie", "Episode", "Video"])
             query.sortBy = ["SortName"]
             query.limit = 50
-            let children = (try? await client.items(query).items) ?? []
+            let children = try await client.items(query).items
             return children.first { !graph.library.isPlayed($0) } ?? children.first
         }
     }
@@ -380,10 +387,15 @@ final class AppActions {
         Task {
             guard let client = graph.auth.client else { return }
             var episodes: [Item] = []
-            switch item.kind {
-            case .series: episodes = (try? await client.episodes(seriesId: item.id)) ?? []
-            case .season: episodes = (try? await client.episodes(seriesId: item.seriesId ?? item.parentId ?? "", seasonId: item.id)) ?? []
-            default: episodes = [item]
+            do {
+                switch item.kind {
+                case .series: episodes = try await client.episodes(seriesId: item.id)
+                case .season: episodes = try await client.episodes(seriesId: item.seriesId ?? item.parentId ?? "", seasonId: item.id)
+                default: episodes = [item]
+                }
+            } catch {
+                messages.error("Couldn't load the episodes. \(JellyfinError.from(error).localizedDescription)")
+                return
             }
             episodes = episodes.filter { $0.locationType != "Virtual" }
             if onlyUnwatched {

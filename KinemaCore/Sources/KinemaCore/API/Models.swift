@@ -20,12 +20,12 @@ extension KeyedDecodingContainer {
 
     func int(_ key: Key) -> Int? {
         if let value = try? decodeIfPresent(Int.self, forKey: key) { return value }
-        return number(key).flatMap { $0.isFinite ? Int($0) : nil }
+        return number(key).flatMap { $0.isFinite ? Whole.int($0) : nil }
     }
 
     func int64(_ key: Key) -> Int64? {
         if let value = try? decodeIfPresent(Int64.self, forKey: key) { return value }
-        return number(key).flatMap { $0.isFinite ? Int64($0) : nil }
+        return number(key).flatMap { $0.isFinite ? Whole.int64($0) : nil }
     }
 }
 
@@ -39,7 +39,7 @@ enum Ticks {
 
     static func from(_ seconds: Double) -> Int64 {
         guard seconds.isFinite else { return 0 }
-        return Int64((seconds * Double(ticksPerSecond)).rounded())
+        return Whole.int64((seconds * Double(ticksPerSecond)).rounded())
     }
 }
 
@@ -251,10 +251,10 @@ struct TrickplayInfo: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        width = c.int(.width) ?? 0
-        height = c.int(.height) ?? 0
-        tileWidth = c.int(.tileWidth) ?? 1
-        tileHeight = c.int(.tileHeight) ?? 1
+        width = min(10_000, max(0, c.int(.width) ?? 0))
+        height = min(10_000, max(0, c.int(.height) ?? 0))
+        tileWidth = min(1000, max(1, c.int(.tileWidth) ?? 1))
+        tileHeight = min(1000, max(1, c.int(.tileHeight) ?? 1))
         thumbnailCount = c.int(.thumbnailCount) ?? 0
         interval = c.int(.interval) ?? 10_000
         bandwidth = c.int(.bandwidth)
@@ -266,7 +266,7 @@ struct TrickplayInfo: Codable, Hashable {
     /** Which tile image, and where in it, shows the moment [seconds]. */
     func locate(_ seconds: Double) -> (tile: Int, column: Int, row: Int)? {
         guard thumbnailCount > 0, interval > 0 else { return nil }
-        let index = min(thumbnailCount - 1, max(0, Int(seconds * 1000) / interval))
+        let index = min(thumbnailCount - 1, max(0, Whole.int(seconds * 1000) / interval))
         let inTile = index % perTile
         return (index / perTile, inTile % max(1, tileWidth), inTile / max(1, tileWidth))
     }

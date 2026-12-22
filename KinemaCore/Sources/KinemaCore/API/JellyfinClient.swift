@@ -233,12 +233,36 @@ final class JellyfinClient: @unchecked Sendable {
         guard let http = response as? HTTPURLResponse else { return data }
         switch http.statusCode {
         case 200..<300: return data
+        // Jellyfin just says 401. One that asks for a sign-in of its own is a
+        // proxy in front of the server, and says nothing about the account.
+        case 401 where http.value(forHTTPHeaderField: "WWW-Authenticate") != nil:
+            throw JellyfinError.server(401, "Something in front of the server asks for its own sign-in.")
         case 401: throw JellyfinError.unauthorized
         case 403: throw JellyfinError.forbidden
         case 404: throw JellyfinError.notFound
         default:
             let message = String(data: data.prefix(300), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             throw JellyfinError.server(http.statusCode, message)
+        }
+    }
+
+    /** A request for a file at [url] on this server; the sign-in goes in the header, not in the address. */
+    func request(for url: URL, timeout: TimeInterval = 30) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /** The file at [url] (subtitles, a sheet of thumbnails); throws when the server answers with anything else. */
+    func file(_ url: URL, timeout: TimeInterval = 30) async throws -> Data {
+        do {
+            let (data, response) = try await session.data(for: request(for: url, timeout: timeout))
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw http.statusCode == 404 ? JellyfinError.notFound : JellyfinError.server(http.statusCode, nil)
+            }
+            return data
+        } catch {
+            throw JellyfinError.from(error)
         }
     }
 
@@ -588,6 +612,13 @@ final class JellyfinClient: @unchecked Sendable {
         (try? await data("POST", "/Sessions/Playing/Stopped", body: try? JSONEncoder().encode(report), timeout: 10)) != nil
     }
 
+    /** Stop converting a stream that was asked for and isn't wanted (any more). */
+    func stopConverting(playSessionId: String) async {
+        _ = try? await data("DELETE", "/Videos/ActiveEncodings", query: [
+            URLQueryItem(name: "deviceId", value: info.deviceId), URLQueryItem(name: "playSessionId", value: playSessionId),
+        ], timeout: 10)
+    }
+
     /** The intro, credits and recap of an episode (Jellyfin 10.10 and later; empty on older servers). */
     func mediaSegments(_ id: String) async -> [MediaSegment] {
         guard let result = try? await get(QueryResult<MediaSegment>.self, "/MediaSegments/\(id)", timeout: 10) else { return [] }
@@ -605,6 +636,9 @@ final class JellyfinClient: @unchecked Sendable {
 
     // ---------------------------------------------------------------- addresses --
 
+    // The token goes in the address only for what iOS's player loads by
+    // itself: it can't be given a header for that. Everything else carries it
+    // in the Authorization header.
     private var key: [URLQueryItem] {
         token.map { [URLQueryItem(name: "ApiKey", value: $0)] } ?? []
     }
@@ -640,18 +674,17 @@ final class JellyfinClient: @unchecked Sendable {
 
     /** A text subtitle track, converted by the server to [format]. */
     func subtitleURL(itemId: String, mediaSourceId: String, index: Int, format: String = "srt") -> URL? {
-        url("/Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(index)/0/Stream.\(format)", key)
+        url("/Videos/\(itemId)/\(mediaSourceId)/Subtitles/\(index)/0/Stream.\(format)")
     }
 
     /** One sheet of trickplay thumbnails. */
     func trickplayTileURL(itemId: String, width: Int, index: Int, mediaSourceId: String?) -> URL? {
-        var q = key
-        if let mediaSourceId { q.append(URLQueryItem(name: "MediaSourceId", value: mediaSourceId)) }
+        let q = mediaSourceId.map { [URLQueryItem(name: "MediaSourceId", value: $0)] } ?? []
         return url("/Videos/\(itemId)/Trickplay/\(width)/\(index).jpg", q)
     }
 
     /** The original file, for downloading. */
     func downloadURL(itemId: String) -> URL? {
-        url("/Items/\(itemId)/Download", key)
+        url("/Items/\(itemId)/Download")
     }
 }

@@ -26,16 +26,26 @@ final class DownloadManager: NSObject {
     /** The downloads of the account in use. */
     private(set) var records: [DownloadRecord] = []
     @ObservationIgnored private var all: [DownloadRecord] = []
-    @ObservationIgnored var backgroundCompletion: (() -> Void)?
+    /** What to call once a session has told everything it did while Kinema was closed, by the session's name. */
+    @ObservationIgnored private var backgroundCompletions: [String: () -> Void] = [:]
 
     @ObservationIgnored private var fileSession: URLSession!
     @ObservationIgnored private var hlsSession: AVAssetDownloadURLSession!
-    /** Which download each task is for. */
     /** The downloads with a background task, running or held. */
-    @ObservationIgnored private var liveTasks: Set<String> = []
+    @ObservationIgnored private var liveTasks: Set<DownloadKey> = []
     @ObservationIgnored private var started = false
+    /** The tasks still running from before are known. Nothing new is started until then, or it would be started twice. */
+    @ObservationIgnored private var attached = false
+    /** The list is there but can't be opened yet (the iPhone wasn't unlocked since it started): nothing is saved over it. */
+    @ObservationIgnored private var locked = false
+    /** Every download in the list could be read, so a file it doesn't know is a leftover. */
+    @ObservationIgnored private var indexWhole = false
 
     private static let indexName = "downloads.json"
+    /** The list as it was when Kinema last started, in case it can't be read one day. */
+    private static let copyName = "downloads-copy.json"
+    /** One that couldn't be read, kept instead of written over. */
+    private static let damagedName = "downloads-damaged.json"
     private static let notesName = "watched.json"
 
     /** Watched, and not told to the server yet, for what has no download (any more). */
@@ -73,6 +83,20 @@ final class DownloadManager: NSObject {
         reload()
         reattach()
         graph.network.observe { [weak self] in self?.connectionChanged() }
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.locked else { return }
+                self.loadIndex()
+                self.loadNotes()
+                self.reload()
+                self.reattach()
+            }
+        }
+    }
+
+    /** iOS woke Kinema for [session]; [done] is to be called once its news has been dealt with. */
+    func woken(for session: String, done: @escaping () -> Void) {
+        backgroundCompletions[session] = done
     }
 
     // ------------------------------------------------------------ the index --
@@ -80,10 +104,27 @@ final class DownloadManager: NSObject {
     private var indexURL: URL { Self.folder.appendingPathComponent(Self.indexName) }
 
     private func loadIndex() {
-        guard let data = try? Data(contentsOf: indexURL) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        all = (try? decoder.decode([DownloadRecord].self, from: data)) ?? []
+        let fm = FileManager.default
+        let copy = Self.folder.appendingPathComponent(Self.copyName)
+        let data = try? Data(contentsOf: indexURL)
+        locked = data == nil && fm.fileExists(atPath: indexURL.path) && !UIApplication.shared.isProtectedDataAvailable
+        guard !locked else { return }
+        if let data, let read = DownloadIndex.read(data) {
+            all = read.records
+            indexWhole = read.whole
+            if read.whole {
+                try? data.write(to: copy, options: .atomic)
+                return
+            }
+        } else {
+            all = (try? Data(contentsOf: copy)).flatMap(DownloadIndex.read)?.records ?? []
+        }
+        // Kept for a closer look, instead of being written over.
+        if fm.fileExists(atPath: indexURL.path) {
+            let damaged = Self.folder.appendingPathComponent(Self.damagedName)
+            try? fm.removeItem(at: damaged)
+            try? fm.copyItem(at: indexURL, to: damaged)
+        }
     }
 
     private var notesURL: URL { Self.folder.appendingPathComponent(Self.notesName) }
@@ -96,15 +137,15 @@ final class DownloadManager: NSObject {
     }
 
     private func saveNotes() {
+        guard !locked else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(notes) { try? data.write(to: notesURL, options: .atomic) }
     }
 
     private func save() {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(all) { try? data.write(to: indexURL, options: .atomic) }
+        guard !locked, let data = DownloadIndex.write(all) else { return }
+        try? data.write(to: indexURL, options: .atomic)
     }
 
     /** Show the downloads of the account now in use. */
@@ -142,8 +183,17 @@ final class DownloadManager: NSObject {
     }
     #endif
 
-    private func update(_ id: String, _ change: (inout DownloadRecord) -> Void) {
-        guard let index = all.firstIndex(where: { $0.id == id && $0.profileId == graph.auth.activeId }) ?? all.firstIndex(where: { $0.id == id }) else { return }
+    private func index(_ key: DownloadKey) -> Int? {
+        all.firstIndex { $0.id == key.id && $0.profileId == key.profileId }
+    }
+
+    /** The download of [id] for the account in use. */
+    private func key(_ id: String) -> DownloadKey? {
+        graph.auth.activeId.map { DownloadKey(profileId: $0, id: id) }
+    }
+
+    private func update(_ key: DownloadKey, _ change: (inout DownloadRecord) -> Void) {
+        guard let index = index(key) else { return }
         change(&all[index])
         save()
         reload()
@@ -154,7 +204,9 @@ final class DownloadManager: NSObject {
     }
 
     var usedBytes: Int64 {
-        all.filter(\.isDone).reduce(0) { $0 + $1.bytes }
+        all.reduce(0) { sum, record in
+            sum + (record.isDone ? record.bytes : 0) + (record.replaces ?? []).reduce(0) { $0 + $1.bytes }
+        }
     }
 
     var active: [DownloadRecord] { records.filter { !$0.isDone } }
@@ -219,12 +271,18 @@ final class DownloadManager: NSObject {
 
     // ---------------------------------------------------------- downloading --
 
-    /** Download [items] at [quality], in [audioLanguage] where the server makes a copy ("": the usual one). */
-    func download(_ items: [Item], quality: DownloadQuality, audioLanguage: String = "") {
+    /**
+     * Download [items] at [quality], in [audioLanguage] where the server
+     * makes a copy ("": the usual one). With [replacing], again and instead
+     * of the copy there, which stays until the new one has arrived.
+     */
+    func download(_ items: [Item], quality: DownloadQuality, audioLanguage: String = "", replacing: Bool = false) {
         if graph.network.metered && !graph.settings.settings.downloadOnCellular {
             graph.messages.show("Downloads wait for Wi-Fi (change this in Settings → Downloads).")
         }
-        let added = enqueue(items, quality: quality, automatic: false, audioLanguage: audioLanguage)
+        // Asked for by hand: no longer one that was deleted by hand.
+        unwanted.subtract(items.compactMap { key($0.id) })
+        let added = enqueue(items, quality: quality, automatic: false, audioLanguage: audioLanguage, replacing: replacing)
         if added > 0 {
             graph.messages.show(added == 1 ? "Downloading “\(items.first?.name ?? "")”" : "Downloading \(added) episodes", .success)
         } else {
@@ -234,18 +292,34 @@ final class DownloadManager: NSObject {
         Task { await keepNextEpisodes() }
     }
 
-    /** Queue the ones of [items] not downloaded yet; how many were. */
+    /** Queue the ones of [items] not downloaded yet (all of them when [replacing]); how many were. */
     @discardableResult
-    private func enqueue(_ items: [Item], quality: DownloadQuality, automatic: Bool, audioLanguage: String) -> Int {
-        guard let profile = graph.auth.activeId else { return 0 }
+    private func enqueue(_ items: [Item], quality: DownloadQuality, automatic: Bool, audioLanguage: String, replacing: Bool = false) -> Int {
+        guard let profile = graph.auth.activeId, !locked else { return 0 }
         var added = 0
         for item in items where item.isPlayable {
-            if all.contains(where: { $0.id == item.id && $0.profileId == profile }) { continue }
+            let there = index(DownloadKey(profileId: profile, id: item.id))
+            if there != nil && !replacing { continue }
             var record = DownloadRecord(id: item.id, profileId: profile, item: item, mediaSourceId: item.primarySource?.id, kind: .original, quality: quality)
             record.state = .queued
             record.automatic = automatic ? true : nil
             record.audioLanguage = audioLanguage.isEmpty ? nil : audioLanguage
-            all.append(record)
+            if let there {
+                // The copy there stays until the new one is here; one that isn't whole goes.
+                let old = all[there]
+                cancelTasks(of: [old.key])
+                record.replaces = old.isDone ? [old] : old.replaces
+                record.item.userData = old.item.userData ?? record.item.userData
+                record.localPositionTicks = old.localPositionTicks
+                record.localPlayed = old.localPlayed
+                record.localWatchedAt = old.localWatchedAt
+                record.localMarked = old.localMarked
+                record.pendingSync = old.pendingSync
+                if !old.isDone { deleteFiles(old) }
+                all[there] = record
+            } else {
+                all.append(record)
+            }
             added += 1
             // Its intro and credits, kept for watching offline.
             graph.onlineSegments.prefetch(item)
@@ -262,6 +336,18 @@ final class DownloadManager: NSObject {
 
     @ObservationIgnored private var keeping = false
 
+    /** Deleted by hand before they were watched: not fetched again by themselves. */
+    private var unwanted: Set<DownloadKey> {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: "downloads.unwanted") else { return [] }
+            return (try? JSONDecoder().decode(Set<DownloadKey>.self, from: data)) ?? []
+        }
+        set {
+            guard newValue != unwanted else { return }
+            if let data = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(data, forKey: "downloads.unwanted") }
+        }
+    }
+
     /**
      * Settings → Downloads → Keep the next episodes: for every show with an
      * episode downloaded, have the next ones (after the last watched)
@@ -272,23 +358,26 @@ final class DownloadManager: NSObject {
     func keepNextEpisodes() async {
         let settings = graph.settings.settings
         guard settings.keepNextEpisodes > 0, !keeping, graph.network.online, graph.auth.canDownload,
-              let client = graph.auth.client else { return }
+              let client = graph.auth.client, let profile = graph.auth.activeId else { return }
         keeping = true
         defer { keeping = false }
         let shows = Set(records.compactMap { $0.item.kind == .episode ? $0.item.seriesId : nil })
         var wanted: [Item] = []
+        let unwanted = self.unwanted
         for seriesId in shows.sorted() {
             guard let episodes = try? await client.episodes(seriesId: seriesId) else { continue }
+            // Another account was chosen in the meantime: these aren't its episodes.
+            guard graph.auth.activeId == profile else { return }
             // Watched here and not told to the server yet counts as watched.
             let isPlayed: (Item) -> Bool = { episode in
                 self.graph.library.isPlayed(episode) || self.record(episode.id)?.localPlayed == true
             }
             let next = NextEpisodes.toKeep(episodes, count: settings.keepNextEpisodes, isPlayed: isPlayed)
-            wanted += next.filter { record($0.id) == nil }
+            wanted += next.filter { record($0.id) == nil && !unwanted.contains(DownloadKey(profileId: profile, id: $0.id)) }
             if settings.removeWatchedDownloads {
                 let watched = Set(episodes.filter(isPlayed).map(\.id))
                 for record in records where record.automatic == true && watched.contains(record.id) && graph.player.item?.id != record.id {
-                    remove(record.id)
+                    remove([record.id], byHand: false)
                 }
             }
         }
@@ -299,51 +388,67 @@ final class DownloadManager: NSObject {
     private func pump() {
         let limit = max(1, min(5, graph.settings.settings.concurrentDownloads))
         let running = all.filter { $0.state == .downloading }.count
-        guard running < limit, !pausedForPlayback, connectionAllows else { return }
+        guard attached, running < limit, !pausedForPlayback, connectionAllows, graph.auth.client != nil else { return }
         let queued = all.filter { $0.state == .queued && $0.profileId == graph.auth.activeId }.prefix(limit - running)
         for record in queued {
-            update(record.id) { $0.state = .downloading; $0.error = nil }
-            Task { await begin(record.id) }
+            // Names this run: news from an earlier one, or this one once it's given up, isn't taken for it.
+            let token = UUID().uuidString
+            update(record.key) {
+                $0.state = .downloading
+                $0.error = nil
+                $0.taskToken = token
+            }
+            Task { await begin(record.key, token) }
         }
     }
 
-    private func begin(_ id: String) async {
-        guard let client = graph.auth.client, let record = all.first(where: { $0.id == id }) else { return }
+    /** Whether the run [token] of a download is still the one wanted. */
+    private func isWanted(_ key: DownloadKey, _ token: String) -> Bool {
+        index(key).map { all[$0].taskToken == token && !all[$0].isDone } ?? false
+    }
+
+    private func begin(_ key: DownloadKey, _ token: String) async {
+        let id = key.id
+        guard isWanted(key, token), let index = index(key) else { return }
+        let record = all[index]
+        guard graph.auth.activeId == key.profileId, let client = graph.auth.client else {
+            // Another account was chosen just now: it waits for its own.
+            update(key) { $0.state = .queued }
+            return
+        }
+        let settings = graph.settings.settings
+        let serverLanguage = graph.auth.user?.configuration?.audioLanguagePreference
         do {
             // Fresh details: the file's tracks, chapters and the user's progress.
             let item = (try? await client.item(id)) ?? record.item
+            guard isWanted(key, token) else { return }
             let source = item.mediaSources?.first { $0.id == record.mediaSourceId } ?? item.primarySource
-            update(id) {
+            update(key) {
                 $0.item = item
                 $0.mediaSourceId = source?.id
             }
-            await saveExtras(item, source: source, id: id)
+            await saveExtras(item, source: source, key: key, token: token, client: client)
+            guard isWanted(key, token) else { return }
             let original = record.quality == .original
             // Mobile data is also refused by the system itself, for when Kinema isn't running.
-            let cellular = graph.settings.settings.downloadOnCellular
-            let token = UUID().uuidString
-            update(id) {
-                $0.taskToken = token
-                $0.cellularAllowed = cellular
-            }
-            let description = Self.describe(id, token)
+            let cellular = settings.downloadOnCellular
+            update(key) { $0.cellularAllowed = cellular }
+            let description = DownloadTaskName(key, token: token).text
             // The server's copy can hold one audio track: the language asked for, else the usual one.
-            let language = DownloadAudio.wanted(record.audioLanguage, watching: graph.settings.settings.audioLanguage, server: graph.auth.user?.configuration?.audioLanguagePreference)
+            let language = DownloadAudio.wanted(record.audioLanguage, watching: settings.audioLanguage, server: serverLanguage)
             let audio = source.flatMap { StreamResolver.audioIndex($0, language: language) }
             if original, let source, StreamResolver.offlinePlayable(source), let url = client.downloadURL(itemId: id) {
-                update(id) {
+                update(key) {
                     $0.kind = .original
                     $0.expectedBytes = source.size
                     $0.audioIndex = nil
                 }
-                var request = URLRequest(url: url)
-                request.setValue(client.authorization, forHTTPHeaderField: "Authorization")
+                var request = client.request(for: url, timeout: 60)
                 request.allowsCellularAccess = cellular
                 request.allowsExpensiveNetworkAccess = cellular
                 let task = fileSession.downloadTask(with: request)
                 task.taskDescription = description
-                liveTasks.insert(id)
-                launch(task, id)
+                launch(task, key)
             } else {
                 // Repackaged (Original) or converted (the lower qualities) by the server, as HLS.
                 let bitrate = record.quality.maxBitrate ?? StreamingQuality.maximum
@@ -356,6 +461,7 @@ final class DownloadManager: NSObject {
                     allowVideoStreamCopy: original, allowAudioStreamCopy: original, autoOpenLiveStream: true,
                     alwaysBurnInSubtitleWhenTranscoding: false
                 ))
+                guard isWanted(key, token) else { return }
                 guard let stream = StreamResolver.resolve(response, itemId: id, sourceId: source?.id, client: client), stream.isHLS else {
                     throw JellyfinError.server(0, "The server didn't offer a stream to download.")
                 }
@@ -369,97 +475,122 @@ final class DownloadManager: NSObject {
                     throw JellyfinError.server(0, "Couldn't start the download.")
                 }
                 task.taskDescription = description
-                liveTasks.insert(id)
-                update(id) {
+                update(key) {
                     $0.kind = .hls
-                    $0.expectedBytes = Int64(Double(bitrate) / 8 * item.runtime)
+                    $0.expectedBytes = Whole.int64(Double(bitrate) / 8 * item.runtime)
                     $0.audioIndex = audio
                 }
-                launch(task, id)
+                launch(task, key)
             }
         } catch {
-            update(id) {
-                $0.state = .failed
-                $0.error = JellyfinError.from(error).localizedDescription
+            guard isWanted(key, token) else { return }
+            gaveUp(key, JellyfinError.from(error).localizedDescription)
+        }
+    }
+
+    /** The poster, backdrop and text subtitles, saved next to the video. */
+    private func saveExtras(_ item: Item, source: MediaSource?, key: DownloadKey, token: String, client: JellyfinClient) async {
+        let fm = FileManager.default
+        let stem = DownloadFiles.stem(key.id, token: token)
+        func fetch(_ url: URL?, as name: String) async -> String? {
+            guard let url, let data = try? await client.file(url), !data.isEmpty else { return nil }
+            return (try? data.write(to: Self.folder.appendingPathComponent(name), options: .atomic)) != nil ? name : nil
+        }
+        let poster = await fetch(item.posterImage.flatMap { client.imageURL($0, maxWidth: 540) }, as: "\(stem)-poster.jpg")
+        let backdrop = await fetch((item.landscapeImage ?? item.backdropImage).flatMap { client.imageURL($0, maxWidth: 1080) }, as: "\(stem)-backdrop.jpg")
+        var subtitles: [DownloadedSubtitle] = []
+        if graph.settings.settings.downloadSubtitles, let source {
+            for stream in source.subtitleStreams where !stream.isImageSubtitle {
+                let name = "\(stem)-sub-\(stream.index).srt"
+                if let saved = await fetch(client.subtitleURL(itemId: key.id, mediaSourceId: source.id, index: stream.index), as: name) {
+                    subtitles.append(DownloadedSubtitle(index: stream.index, file: saved, language: stream.language, title: stream.label, isForced: stream.isForced, isDefault: stream.isDefault))
+                }
+            }
+        }
+        guard isWanted(key, token), let index = index(key) else {
+            // Deleted or started again meanwhile: these belong to nothing.
+            for name in [poster, backdrop].compactMap({ $0 }) + subtitles.map(\.file) {
+                try? fm.removeItem(at: Self.folder.appendingPathComponent(name))
+            }
+            return
+        }
+        // From an attempt that didn't get far.
+        let old = all[index].extraFiles
+        update(key) {
+            $0.posterFile = poster
+            $0.backdropFile = backdrop
+            $0.subtitles = subtitles
+        }
+        for name in old { try? fm.removeItem(at: Self.folder.appendingPathComponent(name)) }
+    }
+
+    /** Find the background tasks still running from before the app was closed. */
+    private func reattach() {
+        guard !locked else { return }
+        forEachTask { tasks in
+            for (task, name) in tasks {
+                if let key = self.current(name) {
+                    self.liveTasks.insert(key)
+                } else {
+                    // Left over from a download that was deleted or started again.
+                    task.cancel()
+                }
+            }
+            self.attached = true
+            self.applyTaskStates()
+            self.pump()
+            self.requeueLost()
+            self.clearLeftovers()
+        }
+    }
+
+    /**
+     * Anything "downloading" with no task is queued again. One that finished
+     * while Kinema was closed has no task either, and its news comes just
+     * after launch: wait for that first, or it would be downloaded twice.
+     */
+    private func requeueLost() {
+        let lost = all.filter { $0.state == .downloading && !liveTasks.contains($0.key) }
+        guard !lost.isEmpty else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            for before in lost {
+                guard let index = index(before.key), all[index].state == .downloading,
+                      all[index].taskToken == before.taskToken, !liveTasks.contains(before.key) else { continue }
+                update(before.key) { $0.state = .queued }
             }
             pump()
         }
     }
 
-    /** The poster, backdrop and text subtitles, saved next to the video. */
-    private func saveExtras(_ item: Item, source: MediaSource?, id: String) async {
-        guard let client = graph.auth.client else { return }
+    /** Delete files no download knows of (from one deleted while it was being saved), to give back their space. */
+    private func clearLeftovers() {
+        guard indexWhole else { return }
         let fm = FileManager.default
-        func fetch(_ url: URL?, as name: String) async -> String? {
-            guard let url, let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 300 else { return nil }
-            let target = Self.folder.appendingPathComponent(name)
-            try? fm.removeItem(at: target)
-            return (try? data.write(to: target)) != nil ? name : nil
-        }
-        let poster = await fetch(item.posterImage.flatMap { client.imageURL($0, maxWidth: 540) }, as: "\(id)-poster.jpg")
-        let backdrop = await fetch((item.landscapeImage ?? item.backdropImage).flatMap { client.imageURL($0, maxWidth: 1080) }, as: "\(id)-backdrop.jpg")
-        var subtitles: [DownloadedSubtitle] = []
-        if graph.settings.settings.downloadSubtitles, let source {
-            for stream in source.subtitleStreams where !stream.isImageSubtitle {
-                let name = "\(id)-sub-\(stream.index).srt"
-                if let saved = await fetch(client.subtitleURL(itemId: id, mediaSourceId: source.id, index: stream.index), as: name) {
-                    subtitles.append(DownloadedSubtitle(index: stream.index, file: saved, language: stream.language, title: stream.label, isForced: stream.isForced, isDefault: stream.isDefault))
-                }
-            }
-        }
-        update(id) {
-            $0.posterFile = poster
-            $0.backdropFile = backdrop
-            $0.subtitles = subtitles
+        let records = all + all.flatMap { $0.replaces ?? [] }
+        let keep = Set(records.flatMap { $0.extraFiles + [$0.file].compactMap { $0 } }
+            + [Self.indexName, Self.copyName, Self.damagedName, Self.notesName])
+        let yesterday = Date().addingTimeInterval(-86_400)
+        let files = (try? fm.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where !keep.contains(file.lastPathComponent) {
+            guard let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, changed < yesterday else { continue }
+            try? fm.removeItem(at: file)
         }
     }
 
-    /** Find the background tasks still running from before the app was closed. */
-    private func reattach() {
-        forEachTask { tasks in
-            let current = tasks.filter { task, id, token in
-                guard let record = self.all.first(where: { $0.id == id }), !record.isDone,
-                      token == nil || record.taskToken == nil || token == record.taskToken else {
-                    // Left over from a download that was deleted or started again.
-                    task.cancel()
-                    return false
-                }
-                return true
-            }
-            self.liveTasks = Set(current.map { $0.1 })
-            // Anything "downloading" with no task is queued again.
-            for record in self.all where record.state == .downloading && !self.liveTasks.contains(record.id) {
-                self.update(record.id) { $0.state = .queued }
-            }
-            self.applyTaskStates()
-            self.pump()
-        }
+    /** The download that news from the task [name] is about, if it's about the download as it is now. */
+    private func current(_ name: DownloadTaskName) -> DownloadKey? {
+        all.first { !$0.isDone && name.belongs(to: $0) }?.key
     }
 
-    /** "id" alone (older versions) or "id", a line break and the task's token. */
-    private static func describe(_ id: String, _ token: String) -> String { "\(id)\n\(token)" }
-
-    nonisolated fileprivate static func parse(_ description: String?) -> (id: String, token: String?)? {
-        guard let description, !description.isEmpty else { return nil }
-        let parts = description.split(separator: "\n", maxSplits: 1).map(String.init)
-        return (parts[0], parts.count > 1 ? parts[1] : nil)
-    }
-
-    /** Whether news from the task named [token] is about the download as it is now. */
-    private func isCurrent(_ id: String, _ token: String?) -> Bool {
-        guard let record = all.first(where: { $0.id == id }) else { return false }
-        return token == nil || record.taskToken == nil || token == record.taskToken
-    }
-
-    /** Every background task of both sessions, with the download each is for. */
-    private func forEachTask(_ body: @escaping @MainActor ([(URLSessionTask, String, String?)]) -> Void) {
+    /** Every background task of both sessions, with its name. */
+    private func forEachTask(_ body: @escaping @MainActor ([(URLSessionTask, DownloadTaskName)]) -> Void) {
         let sessions = [fileSession as URLSession?, hlsSession as URLSession?].compactMap { $0 }
         Task {
-            var found: [(URLSessionTask, String, String?)] = []
+            var found: [(URLSessionTask, DownloadTaskName)] = []
             for session in sessions {
                 for task in await session.allTasks {
-                    if let parsed = Self.parse(task.taskDescription) { found.append((task, parsed.id, parsed.token)) }
+                    if let name = DownloadTaskName(task.taskDescription) { found.append((task, name)) }
                 }
             }
             body(found)
@@ -467,32 +598,48 @@ final class DownloadManager: NSObject {
     }
 
     /** Set a new task going, unless it has to wait (paused, a video playing, or mobile data). */
-    private func launch(_ task: URLSessionTask, _ id: String) {
-        if connectionAllows && !pausedForPlayback && all.first(where: { $0.id == id })?.state == .downloading {
+    private func launch(_ task: URLSessionTask, _ key: DownloadKey) {
+        liveTasks.insert(key)
+        if connectionAllows && !pausedForPlayback && index(key).map({ all[$0].state }) == .downloading {
             task.resume()
         }
     }
 
     func remove(_ id: String) { remove([id]) }
 
-    /** Delete [ids] in one go (or cancel the ones still coming down). */
-    func remove(_ ids: [String]) {
+    /**
+     * Delete [ids] in one go (or cancel the ones still coming down). One that
+     * was to replace a copy already here gives that copy back.
+     */
+    func remove(_ ids: [String], byHand: Bool = true) {
+        guard let profile = graph.auth.activeId else { return }
         var gone: [DownloadRecord] = []
+        var back = 0
         for id in Set(ids) {
-            guard let index = all.firstIndex(where: { $0.id == id && $0.profileId == graph.auth.activeId }) ?? all.firstIndex(where: { $0.id == id }) else { continue }
-            gone.append(all.remove(at: index))
+            guard let index = index(DownloadKey(profileId: profile, id: id)) else { continue }
+            gone.append(all[index])
+            if let before = all[index].before {
+                all[index] = before
+                back += 1
+            } else {
+                all.remove(at: index)
+            }
         }
         guard !gone.isEmpty else { return }
-        cancelTasks(of: Set(gone.map(\.id)))
+        cancelTasks(of: Set(gone.map(\.key)))
         for record in gone { deleteFiles(record) }
+        let deleted = gone.filter { $0.before == nil }
+        // Not fetched again by Keep the next episodes.
+        if byHand { unwanted.formUnion(deleted.filter { $0.item.kind == .episode && !isWatched($0) }.map(\.key)) }
         // What was watched still reaches the server, without the download.
-        let untold = gone.compactMap(\.watchedNote)
+        let untold = deleted.compactMap(\.watchedNote)
         if !untold.isEmpty {
             for note in untold { remember(note) }
             syncWatched()
         }
         save()
         reload()
+        if back > 0 { graph.messages.show(back == 1 ? "The copy you had is still here." : "The copies you had are still here.") }
         pump()
     }
 
@@ -526,11 +673,11 @@ final class DownloadManager: NSObject {
      */
     private func applyTaskStates() {
         guard started else { return }
-        let allowed = connectionAllows && !pausedForPlayback
         forEachTask { tasks in
-            for (task, id, token) in tasks {
-                guard self.isCurrent(id, token) else { continue }
-                let run = allowed && self.all.first(where: { $0.id == id })?.state == .downloading
+            let allowed = self.connectionAllows && !self.pausedForPlayback
+            for (task, name) in tasks {
+                guard let key = self.current(name), let index = self.index(key) else { continue }
+                let run = allowed && self.all[index].state == .downloading
                 if run, task.state == .suspended {
                     task.resume()
                 } else if !run, task.state == .running {
@@ -540,12 +687,15 @@ final class DownloadManager: NSObject {
         }
     }
 
-    private func cancelTasks(of id: String) { cancelTasks(of: [id]) }
-
-    private func cancelTasks(of ids: Set<String>) {
-        liveTasks.subtract(ids)
+    /**
+     * Stop the tasks of [keys], which the caller deletes or gives a new run
+     * in the same breath: by the time the tasks are listed, theirs belong to
+     * no download any more, and one started since does.
+     */
+    private func cancelTasks(of keys: Set<DownloadKey>) {
+        liveTasks.subtract(keys)
         forEachTask { tasks in
-            for (task, taskId, _) in tasks where ids.contains(taskId) { task.cancel() }
+            for (task, name) in tasks where self.current(name) == nil { task.cancel() }
         }
     }
 
@@ -563,13 +713,11 @@ final class DownloadManager: NSObject {
      */
     func cellularSettingChanged() {
         if graph.settings.settings.downloadOnCellular && graph.network.metered {
-            for record in all where !record.isDone && record.state != .failed && record.cellularAllowed == false && liveTasks.contains(record.id) {
-                cancelTasks(of: record.id)
-                update(record.id) {
+            for record in all where !record.isDone && record.state != .failed && record.cellularAllowed == false && liveTasks.contains(record.key) {
+                cancelTasks(of: [record.key])
+                update(record.key) {
                     if $0.state == .downloading { $0.state = .queued }
-                    $0.taskToken = nil
-                    $0.progress = 0
-                    $0.bytes = 0
+                    $0.startOver()
                 }
             }
         }
@@ -578,15 +726,16 @@ final class DownloadManager: NSObject {
     }
 
     func pause(_ id: String) {
-        update(id) { if $0.state == .downloading || $0.state == .queued { $0.state = .paused } }
+        guard let key = key(id) else { return }
+        update(key) { if $0.state == .downloading || $0.state == .queued { $0.state = .paused } }
         applyTaskStates()
         pump()
     }
 
     func resume(_ id: String) {
-        guard all.first(where: { $0.id == id })?.state == .paused else { return }
-        let hasTask = liveTasks.contains(id)
-        update(id) { $0.state = hasTask ? .downloading : .queued }
+        guard let key = key(id), record(id)?.state == .paused else { return }
+        let hasTask = liveTasks.contains(key)
+        update(key) { $0.state = hasTask ? .downloading : .queued }
         applyTaskStates()
         pump()
     }
@@ -599,51 +748,64 @@ final class DownloadManager: NSObject {
 
     func pauseAll() {
         for record in active where record.state == .downloading || record.state == .queued {
-            update(record.id) { $0.state = .paused }
+            update(record.key) { $0.state = .paused }
         }
         applyTaskStates()
     }
 
     func resumeAll() {
         for record in active where record.state == .paused {
-            let hasTask = liveTasks.contains(record.id)
-            update(record.id) { $0.state = hasTask ? .downloading : .queued }
+            let hasTask = liveTasks.contains(record.key)
+            update(record.key) { $0.state = hasTask ? .downloading : .queued }
         }
         applyTaskStates()
         pump()
     }
 
     func retry(_ id: String) {
-        cancelTasks(of: id)
-        update(id) {
+        guard let key = key(id), let index = index(key), !all[index].isDone else { return }
+        cancelTasks(of: [key])
+        deleteVideo(all[index])
+        update(key) {
             $0.state = .queued
             $0.error = nil
-            $0.progress = 0
-            $0.taskToken = nil
+            $0.startOver()
         }
         pump()
     }
 
     func removeAll() { remove(records.map(\.id)) }
 
+    private func deleteVideo(_ record: DownloadRecord) {
+        if let url = fileURL(for: record) { try? FileManager.default.removeItem(at: url) }
+    }
+
     private func deleteFiles(_ record: DownloadRecord) {
-        let fm = FileManager.default
-        if let url = fileURL(for: record) { try? fm.removeItem(at: url) }
-        for name in [record.posterFile, record.backdropFile].compactMap({ $0 }) + record.subtitles.map(\.file) {
-            try? fm.removeItem(at: Self.folder.appendingPathComponent(name))
+        deleteVideo(record)
+        for name in record.extraFiles {
+            try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(name))
         }
     }
 
-    /** Forget everything stored for an account that was signed out. */
+    /** Stop and forget everything stored for an account that is signed out. */
     func deleteDataFor(_ profileId: String) {
-        for record in all where record.profileId == profileId { deleteFiles(record) }
+        let gone = all.filter { $0.profileId == profileId }
+        cancelTasks(of: Set(gone.map(\.key)))
         all.removeAll { $0.profileId == profileId }
+        for record in gone {
+            deleteFiles(record)
+            for old in record.replaces ?? [] { deleteFiles(old) }
+        }
         save()
+        // The copy lists them too.
+        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(Self.copyName))
+        try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(Self.damagedName))
         reload()
         if notes.contains(where: { $0.profileId == profileId }) {
             notes.removeAll { $0.profileId == profileId }
             saveNotes()
         }
+        unwanted = unwanted.filter { $0.profileId != profileId }
     }
 
     // --------------------------------------------------- subtitles added later --
@@ -657,7 +819,7 @@ final class DownloadManager: NSObject {
     @discardableResult
     func refreshSubtitles(_ id: String, force: Bool = false) async -> (record: DownloadRecord, added: Int)? {
         guard force || graph.settings.settings.saveNewSubtitles, let client = graph.auth.client, graph.network.online,
-              let record = record(id), record.isDone, let fresh = try? await client.item(id),
+              let record = record(id), record.isDone, let fresh = try? await client.item(id), graph.auth.client === client,
               let source = fresh.mediaSources?.first(where: { $0.id == record.mediaSourceId }) ?? fresh.primarySource
         else { return nil }
         // The server numbers tracks again when a subtitle is added: carry the kept ones over first.
@@ -671,16 +833,21 @@ final class DownloadManager: NSObject {
         let have = Set(kept.map(\.index))
         var added: [DownloadedSubtitle] = []
         for stream in source.subtitleStreams where !stream.isImageSubtitle && !have.contains(stream.index) {
-            let name = "\(id)-sub-\(stream.index).srt"
+            // Numbered by the server, which numbers again: a name of its own each time.
+            let name = "\(DownloadFiles.stem(id, token: UUID().uuidString))-sub-\(stream.index).srt"
             guard let url = client.subtitleURL(itemId: id, mediaSourceId: source.id, index: stream.index),
-                  let (data, response) = try? await URLSession.shared.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode ?? 200 < 300, !data.isEmpty,
+                  let data = try? await client.file(url), !data.isEmpty,
                   (try? data.write(to: Self.folder.appendingPathComponent(name), options: .atomic)) != nil
             else { continue }
             added.append(DownloadedSubtitle(index: stream.index, file: name, language: stream.language, title: stream.label, isForced: stream.isForced, isDefault: stream.isDefault))
         }
+        // Deleted (or being downloaded again) while the subtitles came.
+        guard let there = self.index(record.key), all[there].isDone, all[there].file == record.file else {
+            for subtitle in added { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(subtitle.file)) }
+            return nil
+        }
         // The fresh details list the new tracks, so the player offers them.
-        update(id) {
+        update(record.key) {
             $0.item = fresh
             $0.subtitles = kept + added
             $0.audioIndex = $0.audioIndex.map { map[$0] ?? $0 }
@@ -728,7 +895,7 @@ final class DownloadManager: NSObject {
         if let record = record(item.id) {
             // A look at the start doesn't undo "watched", or lose the place.
             if watched != nil || (!isWatched(record) && ticks >= startedTicks(record)) {
-                update(item.id) { $0.watched(ticks: ticks, played: watched ?? false) }
+                update(record.key) { $0.watched(ticks: ticks, played: watched ?? false) }
             }
         } else if let watched, stopped, let profile = graph.auth.activeId {
             // Deleted while it played.
@@ -790,17 +957,23 @@ final class DownloadManager: NSObject {
         let waiting = (all.filter { $0.profileId == profile }.compactMap(\.watchedNote) + notes.filter { $0.profileId == profile })
             .sorted { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }
         if !waiting.isEmpty {
-            guard await send(waiting, client) else {
+            switch await send(waiting, client) {
+            case .unreachable:
                 retryLater()
                 return
+            case .someWait:
+                // The server had trouble with one of them; the rest carries on.
+                retryLater()
+            case .all:
+                retryDelay = 30
             }
-            retryDelay = 30
+            guard graph.auth.client === client else { return }
             graph.library.invalidate()
         }
         // Not on every turn of a tab: once in a while is enough.
         if !force, waiting.isEmpty, let lastFetch, Date().timeIntervalSince(lastFetch) < 15 { return }
         let ids = all.filter { $0.profileId == profile && $0.isDone }.map(\.id)
-        guard !ids.isEmpty, let server = try? await client.userData(ids) else { return }
+        guard !ids.isEmpty, let server = try? await client.userData(ids), graph.auth.client === client else { return }
         lastFetch = Date()
         var changed = false
         for index in all.indices where all[index].profileId == profile && !all[index].pendingSync {
@@ -816,16 +989,20 @@ final class DownloadManager: NSObject {
         }
     }
 
-    /** Tell the server; false when it can't be reached and the rest has to wait. */
-    private func send(_ waiting: [WatchedNote], _ client: JellyfinClient) async -> Bool {
+    private enum Sent {
+        case all, someWait, unreachable
+    }
+
+    /** Tell the server; one it won't hear doesn't hold up the others. */
+    private func send(_ waiting: [WatchedNote], _ client: JellyfinClient) async -> Sent {
         // What it has now: something watched on another device since stays.
-        guard let server = try? await client.userData(waiting.map(\.id)) else { return false }
-        var allSent = true
+        guard let server = try? await client.userData(waiting.map(\.id)) else { return .unreachable }
+        var result = Sent.all
         for note in waiting {
             let before = server[note.id]
             if let before, note.isOutdated(by: before) {
                 settle(note, before)
-                graph.library.forget(note.id)
+                if graph.auth.client === client { graph.library.forget(note.id) }
                 continue
             }
             do {
@@ -841,13 +1018,16 @@ final class DownloadManager: NSObject {
                     // Not on the server any more: nothing left to tell.
                     settle(note, note.applied(to: before))
                 case .network, .cancelled, .unauthorized:
-                    return false
+                    return .unreachable
+                case .forbidden, .server(400, _), .server(405, _), .server(422, _):
+                    // Refused for good: asking again won't change that.
+                    settle(note, before ?? note.applied(to: nil))
                 default:
-                    allSent = false
+                    result = .someWait
                 }
             }
         }
-        return allSent
+        return result
     }
 
     /** [note] is dealt with, unless something newer was watched in the meantime. */
@@ -856,7 +1036,7 @@ final class DownloadManager: NSObject {
             notes.removeAll { $0 == note }
             saveNotes()
         }
-        guard let index = all.firstIndex(where: { $0.id == note.id && $0.profileId == note.profileId }), all[index].watchedNote == note else { return }
+        guard let index = index(DownloadKey(profileId: note.profileId, id: note.id)), all[index].watchedNote == note else { return }
         all[index].settled(data)
         save()
         reload()
@@ -876,44 +1056,133 @@ final class DownloadManager: NSObject {
 
     // ------------------------------------------------------------ helpers --
 
-    fileprivate func finished(_ id: String, token: String?, file: String, kind: DownloadKind, bytes: Int64) {
-        guard isCurrent(id, token), all.first(where: { $0.id == id })?.isDone == false else {
-            // A download deleted or started again since: what came in isn't wanted.
-            let base = kind == .hls ? URL(fileURLWithPath: NSHomeDirectory()) : Self.folder
-            try? FileManager.default.removeItem(at: base.appendingPathComponent(file))
-            return
-        }
-        liveTasks.remove(id)
-        update(id) {
+    /** [name] is here and whole, as [file]. */
+    fileprivate func finished(_ name: DownloadTaskName, file: String, kind: DownloadKind, bytes: Int64) {
+        guard let key = current(name), let index = index(key) else { return }
+        liveTasks.remove(key)
+        let old = all[index].replaces ?? []
+        update(key) {
             $0.state = .done
             $0.file = file
             $0.kind = kind
             $0.bytes = bytes
             $0.progress = 1
+            $0.taskToken = nil
+            $0.replaces = nil
         }
-        if let record = record(id) { graph.messages.show("Downloaded “\(record.item.name)”", .success) }
+        // The copy it was to replace.
+        for record in old { deleteFiles(record) }
+        if key.profileId == graph.auth.activeId, let record = record(key.id) { graph.messages.show("Downloaded “\(record.item.name)”", .success) }
         pump()
     }
 
-    fileprivate func failed(_ id: String, token: String?, _ error: Error?) {
-        if let error = error as? URLError, error.code == .cancelled { return }
-        guard isCurrent(id, token) else { return }
-        liveTasks.remove(id)
-        update(id) {
-            $0.state = .failed
-            $0.error = error.map { JellyfinError.from($0).localizedDescription } ?? "The download stopped."
+    fileprivate func failed(_ name: DownloadTaskName, _ error: Error?) {
+        guard let key = current(name), let index = index(key) else { return }
+        liveTasks.remove(key)
+        deleteVideo(all[index])
+        if let error = error as? URLError, error.code == .cancelled {
+            // Not by Kinema (that names a new run first): iOS stops downloads
+            // when the app is closed in the app switcher. Start over.
+            update(key) {
+                if $0.state == .downloading { $0.state = .queued }
+                $0.startOver()
+            }
+            pump()
+            return
+        }
+        gaveUp(key, error.map { JellyfinError.from($0).localizedDescription } ?? "The download stopped.")
+    }
+
+    /** A download failed. One that was to replace a copy here leaves that copy in place. */
+    private func gaveUp(_ key: DownloadKey, _ reason: String) {
+        guard let index = index(key) else { return }
+        if let before = all[index].before {
+            let failed = all[index]
+            all[index] = before
+            deleteFiles(failed)
+            save()
+            reload()
+            if key.profileId == graph.auth.activeId {
+                graph.messages.error("“\(before.item.name)” couldn't be downloaded again, so the copy you had stays. \(reason)")
+            }
+        } else {
+            update(key) {
+                $0.state = .failed
+                $0.error = reason
+                $0.file = nil
+            }
         }
         pump()
     }
 
-    fileprivate func progressed(_ id: String, token: String?, _ fraction: Double, bytes: Int64?) {
-        guard isCurrent(id, token), let index = all.firstIndex(where: { $0.id == id }) else { return }
+    /** Where AVFoundation puts a movie package; whether it's whole is only known when its task ends. */
+    fileprivate func saved(_ name: DownloadTaskName, file: String, at location: URL) {
+        guard !locked else { return }
+        guard let key = current(name) else {
+            // A download deleted or started again since: what came in isn't wanted.
+            try? FileManager.default.removeItem(at: location)
+            return
+        }
+        update(key) {
+            $0.file = file
+            $0.kind = .hls
+        }
+    }
+
+    /** A movie package's task has ended without an error, so the package is whole. */
+    fileprivate func packageEnded(_ name: DownloadTaskName) {
+        guard let key = current(name), let index = index(key) else { return }
+        guard let file = all[index].file, let url = fileURL(for: all[index]) else {
+            failed(name, nil)
+            return
+        }
+        finished(name, file: file, kind: .hls, bytes: Self.size(of: url))
+    }
+
+    fileprivate func expectedBytes(_ name: DownloadTaskName) -> Int64 {
+        current(name).flatMap(index).flatMap { all[$0].expectedBytes } ?? 0
+    }
+
+    fileprivate func progressed(_ name: DownloadTaskName, _ fraction: Double, bytes: Int64?) {
+        guard fraction.isFinite, let key = current(name), let index = index(key) else { return }
         // Not saved on every step; the index is written when the state changes.
         all[index].progress = min(0.999, max(0, fraction))
         if let bytes { all[index].bytes = bytes }
-        if let shown = records.firstIndex(where: { $0.id == id }) {
+        if key.profileId == graph.auth.activeId, let shown = records.firstIndex(where: { $0.id == key.id }) {
             records[shown].progress = all[index].progress
             records[shown].bytes = all[index].bytes
+        }
+    }
+
+    /** Take in a file that has come down whole, or say what's wrong with it. */
+    fileprivate func received(_ name: DownloadTaskName, _ location: URL, _ response: URLResponse?) {
+        guard let key = current(name), let index = index(key) else { return }
+        let http = response as? HTTPURLResponse
+        if let status = http?.statusCode, !(200..<300).contains(status) {
+            failed(name, JellyfinError.server(status, nil))
+            return
+        }
+        let bytes = Self.size(of: location)
+        let head = (try? FileHandle(forReadingFrom: location)).flatMap { handle -> Data? in
+            defer { try? handle.close() }
+            return try? handle.read(upToCount: 16)
+        } ?? Data()
+        guard DownloadFiles.looksLikeVideo(head) else {
+            failed(name, JellyfinError.network("The server sent something that isn't a video. If you sign in to a page before reaching it, sign in there first."))
+            return
+        }
+        guard DownloadFiles.isWhole(bytes: bytes, announced: response?.expectedContentLength ?? 0, library: all[index].expectedBytes) else {
+            failed(name, JellyfinError.network("Only a part of the file arrived."))
+            return
+        }
+        let file = "\(DownloadFiles.stem(key.id, token: name.token ?? UUID().uuidString)).\(DownloadFiles.ending(of: http?.suggestedFilename))"
+        let target = Self.folder.appendingPathComponent(file)
+        do {
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: location, to: target)
+            finished(name, file: file, kind: .original, bytes: bytes)
+        } catch {
+            failed(name, error)
         }
     }
 
@@ -934,66 +1203,55 @@ final class DownloadManager: NSObject {
     }
 }
 
+// Both sessions call these on the main queue, in order, so they're dealt with
+// right there: a file is gone, or its task over, once a call returns.
 extension DownloadManager: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        // The file is gone once this returns, so it is moved now, on this thread.
-        guard let (id, token) = DownloadManager.parse(downloadTask.taskDescription) else { return }
-        let response = downloadTask.response as? HTTPURLResponse
-        guard (response?.statusCode ?? 200) < 300 else {
-            let status = response?.statusCode ?? 0
-            Task { @MainActor in self.failed(id, token: token, JellyfinError.server(status, nil)) }
-            return
-        }
-        let suggested = response?.suggestedFilename.flatMap { $0.split(separator: ".").last.map(String.init) } ?? "mp4"
-        let name = "\(id).\(suggested.lowercased())"
-        let target = DownloadManager.folder.appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: target)
-        do {
-            try FileManager.default.moveItem(at: location, to: target)
-            let bytes = DownloadManager.size(of: target)
-            Task { @MainActor in self.finished(id, token: token, file: name, kind: .original, bytes: bytes) }
-        } catch {
-            Task { @MainActor in self.failed(id, token: token, error) }
-        }
+        guard let name = DownloadTaskName(downloadTask.taskDescription) else { return }
+        let response = downloadTask.response
+        MainActor.assumeIsolated { self.received(name, location, response) }
     }
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let (id, token) = DownloadManager.parse(downloadTask.taskDescription) else { return }
-        Task { @MainActor in
-            let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (self.record(id)?.expectedBytes ?? 0)
-            self.progressed(id, token: token, expected > 0 ? Double(totalBytesWritten) / Double(expected) : 0, bytes: totalBytesWritten)
+        guard let name = DownloadTaskName(downloadTask.taskDescription) else { return }
+        MainActor.assumeIsolated {
+            let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : self.expectedBytes(name)
+            self.progressed(name, expected > 0 ? Double(totalBytesWritten) / Double(expected) : 0, bytes: totalBytesWritten)
         }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let (id, token) = DownloadManager.parse(task.taskDescription) else { return }
-        Task { @MainActor in self.failed(id, token: token, error) }
+        guard let name = DownloadTaskName(task.taskDescription) else { return }
+        let isPackage = task is AVAssetDownloadTask
+        MainActor.assumeIsolated {
+            if let error {
+                self.failed(name, error)
+            } else if isPackage {
+                self.packageEnded(name)
+            }
+        }
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        Task { @MainActor in
-            self.backgroundCompletion?()
-            self.backgroundCompletion = nil
-        }
+        let name = session.configuration.identifier ?? ""
+        MainActor.assumeIsolated { self.backgroundCompletions.removeValue(forKey: name)?() }
     }
 }
 
 extension DownloadManager: AVAssetDownloadDelegate {
+    /** Also called for a download that was stopped or failed, with the part there is. */
     nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let (id, token) = DownloadManager.parse(assetDownloadTask.taskDescription) else { return }
+        guard let name = DownloadTaskName(assetDownloadTask.taskDescription) else { return }
         // Kept relative to the app's home: the full path changes between app updates.
         let home = NSHomeDirectory()
         let relative = location.path.hasPrefix(home) ? String(location.path.dropFirst(home.count + 1)) : location.relativePath
-        let bytes = DownloadManager.size(of: location)
-        Task { @MainActor in self.finished(id, token: token, file: relative, kind: .hls, bytes: bytes) }
+        MainActor.assumeIsolated { self.saved(name, file: relative, at: location) }
     }
 
     nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask, didLoad timeRange: CMTimeRange, totalTimeRangesLoaded loadedTimeRanges: [NSValue], timeRangeExpectedToLoad: CMTimeRange) {
-        guard let (id, token) = DownloadManager.parse(assetDownloadTask.taskDescription) else { return }
+        guard let name = DownloadTaskName(assetDownloadTask.taskDescription) else { return }
         let loaded = loadedTimeRanges.reduce(0.0) { $0 + $1.timeRangeValue.duration.seconds }
         let expected = timeRangeExpectedToLoad.duration.seconds
-        Task { @MainActor in
-            self.progressed(id, token: token, expected > 0 ? loaded / expected : 0, bytes: nil)
-        }
+        MainActor.assumeIsolated { self.progressed(name, expected > 0 ? loaded / expected : 0, bytes: nil) }
     }
 }

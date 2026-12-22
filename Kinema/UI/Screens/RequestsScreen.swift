@@ -20,6 +20,10 @@ struct RequestsPage: View {
     @State private var titles: [String: SeerrTitle] = [:]
     @State private var loading = false
     @State private var confirmSignOut = false
+    @State private var loadError: String?
+    /** A Seerr outside the home network without HTTPS: asked about before the password goes there. */
+    @State private var plain: PlainConnection?
+    @State private var askPlain = false
 
     var body: some View {
         let store = AppGraph.shared.requests
@@ -37,6 +41,13 @@ struct RequestsPage: View {
                 Section {
                     if loading && requests.isEmpty {
                         HStack { Spacer(); ProgressView(); Spacer() }
+                    } else if requests.isEmpty, let loadError {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Couldn't load your requests. \(loadError)")
+                                .foregroundStyle(theme.colors.ink3)
+                            Button("Try again") { Task { await loadRequests() } }
+                                .foregroundStyle(theme.colors.accent)
+                        }
                     } else if requests.isEmpty {
                         Text("You haven't requested anything yet.")
                             .foregroundStyle(theme.colors.ink3)
@@ -69,6 +80,23 @@ struct RequestsPage: View {
         .task(id: store.version) {
             if address.isEmpty, let server = store.server { address = server.url }
             await loadRequests()
+        }
+        .onChange(of: AppGraph.shared.auth.activeId) {
+            // Another account: its own requests, and its own name to sign in with.
+            username = AppGraph.shared.auth.active?.username ?? ""
+            address = ""
+            password = ""
+            apiKey = ""
+            requests = []
+            titles = [:]
+            error = nil
+            loadError = nil
+        }
+        .alert(PlainConnection.title, isPresented: $askPlain, presenting: plain) { _ in
+            Button("Sign In Anyway", role: .destructive) { signIn(store, allowPlain: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { plain in
+            Text(plain.message)
         }
         .confirmationDialog("Sign out of Seerr?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) {
@@ -129,21 +157,24 @@ struct RequestsPage: View {
         "\(request.kind.rawValue)-\(request.tmdbId ?? 0)"
     }
 
-    private func signIn(_ store: RequestsStore) {
+    private func signIn(_ store: RequestsStore, allowPlain: Bool = false) {
         working = true
         error = nil
         Task {
             defer { working = false }
             do {
                 if useKey {
-                    try await store.useApiKey(address: address, key: apiKey)
+                    try await store.useApiKey(address: address, key: apiKey, allowPlain: allowPlain)
                 } else {
-                    try await store.signIn(address: address, username: username, password: password)
+                    try await store.signIn(address: address, username: username, password: password, allowPlain: allowPlain)
                 }
                 password = ""
                 apiKey = ""
                 Haptics.success()
                 AppGraph.shared.messages.show("Signed in to Seerr", .success)
+            } catch let error as PlainConnection {
+                plain = error
+                askPlain = true
             } catch {
                 self.error = error.localizedDescription
             }
@@ -157,8 +188,9 @@ struct RequestsPage: View {
         defer { loading = false }
         do {
             requests = try await store.myRequests()
+            loadError = nil
         } catch {
-            if requests.isEmpty { self.error = error.localizedDescription }
+            if !Task.isCancelled { loadError = error.localizedDescription }
             return
         }
         // Requests carry only TMDB ids: fetch the names and posters.

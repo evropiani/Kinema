@@ -172,4 +172,105 @@ final class DownloadTests: XCTestCase {
         XCTAssertNil(after.playedPercentage)
         XCTAssertEqual(after.lastPlayedDate, "2023-11-14T22:13:20Z")
     }
+
+    // ----------------------------------------------- tasks, files, the list --
+
+    func testNamesTasksByAccountAndRun() {
+        let key = DownloadKey(profileId: "server|anna", id: "abc")
+        let name = DownloadTaskName(key, token: "run-1")
+        XCTAssertEqual(DownloadTaskName(name.text), name)
+        var mine = film("abc", "A Film")
+        mine.profileId = "server|anna"
+        mine.taskToken = "run-1"
+        XCTAssertTrue(name.belongs(to: mine))
+        var other = mine
+        other.profileId = "server|ben"
+        XCTAssertFalse(name.belongs(to: other), "the same film, but another account's")
+        mine.taskToken = "run-2"
+        XCTAssertFalse(name.belongs(to: mine), "started again since")
+        mine.startOver()
+        XCTAssertFalse(name.belongs(to: mine), "given up, and not started again yet")
+        XCTAssertNil(mine.file)
+    }
+
+    func testStillKnowsTasksOfOlderVersions() {
+        var record = film("abc", "A Film")
+        record.taskToken = "run-1"
+        XCTAssertEqual(DownloadTaskName("abc\nrun-1")?.belongs(to: record), true)
+        XCTAssertEqual(DownloadTaskName("abc")?.belongs(to: record), false)
+        record.taskToken = nil
+        XCTAssertEqual(DownloadTaskName("abc")?.belongs(to: record), true)
+        XCTAssertNil(DownloadTaskName(""))
+        XCTAssertNil(DownloadTaskName(nil))
+    }
+
+    func testFileNamesStayInTheFolder() {
+        XCTAssertEqual(DownloadFiles.stem("0f1e2d", token: "AB12-CD34-EF56-0000"), "0f1e2d-ab12cd34ef56")
+        XCTAssertEqual(DownloadFiles.stem("../../etc/x", token: "a"), "etcx-a")
+        XCTAssertEqual(DownloadFiles.safe("///"), "item")
+        XCTAssertEqual(DownloadFiles.ending(of: "A Film (2020).MP4"), "mp4")
+        XCTAssertEqual(DownloadFiles.ending(of: "clip.mov"), "mov")
+        XCTAssertEqual(DownloadFiles.ending(of: "login.html"), "mp4")
+        XCTAssertEqual(DownloadFiles.ending(of: nil), "mp4")
+    }
+
+    func testTellsAFilmFromASignInPage() {
+        XCTAssertTrue(DownloadFiles.looksLikeVideo(Data([0, 0, 0, 0x20]) + Data("ftypisom".utf8)))
+        XCTAssertTrue(DownloadFiles.looksLikeVideo(Data([0, 0, 0, 8]) + Data("wide".utf8)))
+        XCTAssertFalse(DownloadFiles.looksLikeVideo(Data("<!DOCTYPE html><html>".utf8)))
+        XCTAssertFalse(DownloadFiles.looksLikeVideo(Data("{\"error\":1}".utf8)))
+        XCTAssertFalse(DownloadFiles.looksLikeVideo(Data()))
+        XCTAssertTrue(DownloadFiles.isWhole(bytes: 100, announced: 100, library: 5000))
+        XCTAssertFalse(DownloadFiles.isWhole(bytes: 99, announced: 100, library: nil))
+        XCTAssertFalse(DownloadFiles.isWhole(bytes: 100, announced: -1, library: 5000))
+        XCTAssertTrue(DownloadFiles.isWhole(bytes: 100, announced: -1, library: nil))
+        XCTAssertFalse(DownloadFiles.isWhole(bytes: 0, announced: 0, library: nil))
+    }
+
+    func testOneBrokenDownloadDoesNotTakeTheListWithIt() throws {
+        let data = try XCTUnwrap(DownloadIndex.write([film("1", "One"), film("2", "Two")]))
+        let read = try XCTUnwrap(DownloadIndex.read(data))
+        XCTAssertEqual(read.records.map(\.id), ["1", "2"])
+        XCTAssertTrue(read.whole)
+        var list = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        list[0]["state"] = "something new"
+        let damaged = try XCTUnwrap(DownloadIndex.read(try JSONSerialization.data(withJSONObject: list)))
+        XCTAssertEqual(damaged.records.map(\.id), ["2"])
+        XCTAssertFalse(damaged.whole)
+        XCTAssertNil(DownloadIndex.read(data.prefix(data.count / 2)), "cut off in the middle")
+        XCTAssertNil(DownloadIndex.read(Data()))
+    }
+
+    func testTheCopyBeforeComesBackWithWhatWasWatchedSince() {
+        var old = film("1", "One", bytes: 700)
+        old.file = "1.mp4"
+        var again = film("1", "One")
+        again.state = .downloading
+        XCTAssertNil(again.before)
+        again.replaces = [old]
+        again.watched(ticks: 5, played: false, at: start)
+        let back = again.before
+        XCTAssertEqual(back?.file, "1.mp4")
+        XCTAssertEqual(back?.bytes, 700)
+        XCTAssertEqual(back?.isDone, true)
+        XCTAssertEqual(back?.localPositionTicks, 5)
+        XCTAssertEqual(back?.pendingSync, true)
+    }
+
+    func testAbsurdNumbersDoNotStopTheApp() throws {
+        XCTAssertEqual(Whole.int64(1e300), .max)
+        XCTAssertEqual(Whole.int64(-1e300), .min)
+        XCTAssertEqual(Whole.int64(.nan), 0)
+        XCTAssertEqual(Whole.int(12.9), 12)
+        XCTAssertEqual(Whole.nanoseconds(1.5), 1_500_000_000)
+        XCTAssertEqual(Whole.nanoseconds(-3), 0)
+        XCTAssertEqual(Whole.nanoseconds(1e30), 86_400_000_000_000)
+        XCTAssertEqual(Ticks.from(1e300), .max)
+        let item = try JellyfinClient.decode(Item.self, Data(#"{"Id":"1","Name":"x","RunTimeTicks":1e40,"IndexNumber":-1e99}"#.utf8))
+        XCTAssertEqual(item.runTimeTicks, .max)
+        XCTAssertFalse(Format.runtime(ticks: item.runTimeTicks).isEmpty)
+        let tiles = try JellyfinClient.decode(TrickplayInfo.self, Data(#"{"Width":1e30,"Height":9,"TileWidth":1e30,"TileHeight":1e30,"ThumbnailCount":5,"Interval":1}"#.utf8))
+        XCTAssertEqual(tiles.perTile, 1_000_000)
+        XCTAssertEqual(tiles.locate(1e300)?.column, 4)
+    }
 }

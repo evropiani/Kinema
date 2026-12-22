@@ -1,6 +1,16 @@
 import Foundation
 import Observation
 
+/** A server outside the home network that only answers without HTTPS: a password would go there readable. */
+struct PlainConnection: Error {
+    let host: String
+
+    static let title = "This connection isn't encrypted"
+    var message: String {
+        "Kinema can only reach \(host) without HTTPS. On the way there, others could read your password and what you watch. Better: set up HTTPS for the server, or connect through a VPN."
+    }
+}
+
 /** The Seerr (or Jellyseerr) server set up for one Jellyfin account. */
 struct RequestServer: Codable, Hashable {
     var url: String
@@ -59,24 +69,28 @@ final class RequestsStore {
     // ---------------------------------------------------------- setting up --
 
     /** Find Seerr at [address] and sign in with the Jellyfin account [username]. */
-    func signIn(address: String, username: String, password: String) async throws {
+    func signIn(address: String, username: String, password: String, allowPlain: Bool = false) async throws {
         guard let id = profileId else { return }
         let (url, status) = try await SeerrClient.probe(address)
+        guard allowPlain || LocalAddress.isSafe(url) else { throw PlainConnection(host: url.host ?? address) }
         let (user, credential) = try await SeerrClient(baseURL: url).signIn(jellyfinUser: username, password: password)
         guard case .session(let cookie) = credential else { return }
         save(RequestServer(url: url.absoluteString, userName: user.displayName, userId: user.id, version: status.version, usesApiKey: false), secret: cookie, for: id)
     }
 
     /** Find Seerr at [address] and use an API key from its settings. */
-    func useApiKey(address: String, key: String) async throws {
+    func useApiKey(address: String, key: String, allowPlain: Bool = false) async throws {
         guard let id = profileId else { return }
         let (url, status) = try await SeerrClient.probe(address)
+        guard allowPlain || LocalAddress.isSafe(url) else { throw PlainConnection(host: url.host ?? address) }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let user = try await SeerrClient(baseURL: url, credential: .apiKey(trimmed)).me()
         save(RequestServer(url: url.absoluteString, userName: user.displayName, userId: user.id, version: status.version, usesApiKey: true), secret: trimmed, for: id)
     }
 
     private func save(_ server: RequestServer, secret: String, for id: String) {
+        // Another account was chosen while Seerr answered: this stays with its own.
+        defer { if id != profileId { reload() } }
         Keychain.set(secret, for: keychainKey(id))
         if let data = try? JSONEncoder().encode(server) { UserDefaults.standard.set(data, forKey: defaultsKey(id)) }
         self.server = server
@@ -87,12 +101,23 @@ final class RequestsStore {
     /** Forget Seerr for this account (the session is ended there too). */
     func signOut() {
         guard let id = profileId else { return }
-        if let client, server?.usesApiKey == false { Task { await client.signOut() } }
+        forget(id)
+        version += 1
+    }
+
+    /** Forget Seerr for the account [id], in use or not, and end the session there. */
+    func forget(_ id: String) {
+        if let data = UserDefaults.standard.data(forKey: defaultsKey(id)), let stored = try? JSONDecoder().decode(RequestServer.self, from: data),
+           !stored.usesApiKey, let url = URL(string: stored.url), let cookie = Keychain.get(keychainKey(id)) {
+            let client = SeerrClient(baseURL: url, credential: .session(cookie))
+            Task { await client.signOut() }
+        }
         Keychain.delete(keychainKey(id))
         UserDefaults.standard.removeObject(forKey: defaultsKey(id))
-        server = nil
-        needsSignIn = false
-        version += 1
+        if id == profileId {
+            server = nil
+            needsSignIn = false
+        }
     }
 
     /** Seerr said the session is over: keep the address, ask to sign in again. */

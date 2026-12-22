@@ -102,6 +102,16 @@ struct LibraryScreen: View {
             } else if graph.library.viewsLoaded {
                 EmptyState(icon: "square.stack", title: "No libraries", message: "This account can't see any film or show libraries on the server.")
                 Spacer()
+            } else if let error = graph.library.viewsError {
+                EmptyState(icon: "wifi.exclamationmark", title: "Couldn't load your libraries", message: error) {
+                    HStack(spacing: 10) {
+                        Pill("Try again", icon: "arrow.clockwise", accent: true) { Task { await graph.library.loadViews() } }
+                        if !graph.downloads.records.isEmpty {
+                            Pill("Downloads", icon: "arrow.down.circle") { graph.actions.selectTab(.downloads) }
+                        }
+                    }
+                }
+                Spacer()
             } else {
                 LoadingView()
                 Spacer()
@@ -109,7 +119,8 @@ struct LibraryScreen: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .kinemaScreen()
-        .task(id: graph.auth.generation) { await graph.library.loadViews() }
+        // Again by itself when the connection comes back.
+        .task(id: "\(graph.auth.generation)-\(graph.network.online)") { await graph.library.loadViews() }
     }
 
     /** Favorites and Collections aren't libraries on the server; they're filters across all of them. */
@@ -273,7 +284,17 @@ struct LibraryGrid: View {
             guard !Task.isCancelled else { return }
             await load(reset: true)
         }
-        .task(id: view.id) { await loadFilterOptions() }
+        .task(id: "\(view.id)|\(AppGraph.shared.auth.generation)") { await loadFilterOptions() }
+        .onChange(of: AppGraph.shared.auth.generation) {
+            // Another account: nothing of the last one stays, even if this one can't load.
+            items = []
+            total = nil
+            failed = nil
+            genres = []
+            years = []
+            availableGenres = []
+            availableYears = []
+        }
     }
 
     private var minWidth: CGFloat { theme.posterGridMinimum }
@@ -531,10 +552,15 @@ struct ShelfScreen: View {
     let kind: ShelfKind
     @State private var items: [Item] = []
     @State private var loaded = false
+    @State private var failed: String?
 
     var body: some View {
         ScrollView {
-            if !loaded {
+            if items.isEmpty, let failed {
+                EmptyState(icon: "wifi.exclamationmark", title: "Couldn't load this", message: failed) {
+                    Pill("Try again", icon: "arrow.clockwise", accent: true) { Task { await load() } }
+                }
+            } else if !loaded {
                 LoadingView()
             } else if items.isEmpty {
                 EmptyState(icon: "tray", title: "Nothing here", message: nil)
@@ -573,17 +599,23 @@ struct ShelfScreen: View {
 
     private func load() async {
         guard let client = AppGraph.shared.auth.client else { return }
-        switch kind {
-        case .continueWatching: items = (try? await client.resume(limit: 100)) ?? []
-        case .nextUp: items = (try? await client.nextUp(limit: 100)) ?? []
-        case .latest(let id, _): items = (try? await client.latest(parentId: id, limit: 100)) ?? []
-        case .favorites:
-            var query = ItemQuery(includeTypes: ["Movie", "Series", "BoxSet", "Episode"])
-            query.filters = ["IsFavorite"]
-            query.sortBy = ["SortName"]
-            query.limit = 300
-            items = (try? await client.items(query).items) ?? []
+        do {
+            switch kind {
+            case .continueWatching: items = try await client.resume(limit: 100)
+            case .nextUp: items = try await client.nextUp(limit: 100)
+            case .latest(let id, _): items = try await client.latest(parentId: id, limit: 100)
+            case .favorites:
+                var query = ItemQuery(includeTypes: ["Movie", "Series", "BoxSet", "Episode"])
+                query.filters = ["IsFavorite"]
+                query.sortBy = ["SortName"]
+                query.limit = 300
+                items = try await client.items(query).items
+            }
+            failed = nil
+            loaded = true
+        } catch {
+            let failure = JellyfinError.from(error)
+            if failure != .cancelled { failed = failure.localizedDescription }
         }
-        loaded = true
     }
 }

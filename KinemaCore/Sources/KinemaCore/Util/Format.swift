@@ -5,8 +5,8 @@ enum Format {
     /** "2h 14m", "48m", "35s". */
     static func runtime(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds > 0 else { return "" }
-        let minutes = Int((seconds / 60).rounded())
-        if minutes < 1 { return "\(Int(seconds))s" }
+        let minutes = Whole.int((seconds / 60).rounded())
+        if minutes < 1 { return "\(Whole.int(seconds))s" }
         let hours = minutes / 60
         let rest = minutes % 60
         if hours == 0 { return "\(minutes)m" }
@@ -20,7 +20,7 @@ enum Format {
     /** "1:02:03" or "2:03", for the player. */
     static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "--:--" }
-        let total = max(0, Int(seconds.rounded(.down)))
+        let total = max(0, Whole.int(seconds.rounded(.down)))
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60
@@ -196,10 +196,10 @@ enum Format {
         guard let date else { return "never" }
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "just now" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
-        if seconds < 86_400 { return "\(Int(seconds / 3600)) h ago" }
+        if seconds < 3600 { return "\(Whole.int(seconds / 60)) min ago" }
+        if seconds < 86_400 { return "\(Whole.int(seconds / 3600)) h ago" }
         if seconds < 172_800 { return "yesterday" }
-        return "\(Int(seconds / 86_400)) days ago"
+        return "\(Whole.int(seconds / 86_400)) days ago"
     }
 
     /** "Season 1 · Episode 3". */

@@ -73,6 +73,13 @@ struct DownloadRecord: Codable, Hashable, Identifiable {
     /** The server hasn't been told yet. */
     var pendingSync = false
 
+    /**
+     * The copy this one is to replace (Download Again), kept until the new
+     * one is here: it comes back if the new one fails or is cancelled. One
+     * at most; an array because a struct can't hold itself.
+     */
+    var replaces: [DownloadRecord]?
+
     init(id: String, profileId: String, item: Item, mediaSourceId: String?, kind: DownloadKind, quality: DownloadQuality) {
         self.id = id
         self.profileId = profileId
@@ -85,6 +92,23 @@ struct DownloadRecord: Codable, Hashable, Identifiable {
     }
 
     var isDone: Bool { state == .done }
+
+    /** The copy that was there before, with what was watched since; nil when there was none. */
+    var before: DownloadRecord? {
+        guard var old = replaces?.first else { return nil }
+        old.item.userData = item.userData
+        old.localPositionTicks = localPositionTicks
+        old.localPlayed = localPlayed
+        old.localWatchedAt = localWatchedAt
+        old.localMarked = localMarked
+        old.pendingSync = pendingSync
+        return old
+    }
+
+    /** Every file of this download in the downloads folder, besides the video. */
+    var extraFiles: [String] {
+        [posterFile, backdropFile].compactMap { $0 } + subtitles.map(\.file)
+    }
 
     /** Watched to the end, or marked so: here, else as the server last said. */
     var isWatched: Bool { localPlayed ?? item.isPlayed }
@@ -105,6 +129,14 @@ struct DownloadRecord: Codable, Hashable, Identifiable {
         localWatchedAt = at
         localMarked = marked ? true : nil
         pendingSync = true
+    }
+
+    /** Back to nothing downloaded yet, for a new run; news from the old one isn't taken any more. */
+    mutating func startOver() {
+        taskToken = nil
+        progress = 0
+        bytes = 0
+        file = nil
     }
 
     /** The server and the phone agree: [data] is how it stands. */

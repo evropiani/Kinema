@@ -111,6 +111,10 @@ struct AddServerFlow: View {
     @State private var quickConnectAvailable = false
     @State private var quickConnect: QuickConnectResult?
     @State private var quickConnectTask: Task<Void, Never>?
+    /** Asking whether to sign in without HTTPS, outside the home network; asked once per server. */
+    @State private var askPlain = false
+    @State private var plainAccepted = false
+    @State private var plainQuickConnect = false
     @FocusState private var focus: Field?
 
     private enum Field: Hashable {
@@ -158,6 +162,24 @@ struct AddServerFlow: View {
             if !prefillUrl.isEmpty { connect() }
         }
         .onDisappear { cancelQuickConnect() }
+        .alert(PlainConnection.title, isPresented: $askPlain) {
+            Button("Sign In Anyway", role: .destructive) {
+                plainAccepted = true
+                if plainQuickConnect { startQuickConnect() } else { signIn() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(PlainConnection(host: serverURL?.host ?? "this server").message)
+        }
+    }
+
+    /** Whether signing in may go ahead; asks first when others could read it on the way. */
+    private func mayConnect(_ url: URL, quickConnect: Bool) -> Bool {
+        if plainAccepted || LocalAddress.isSafe(url) { return true }
+        plainQuickConnect = quickConnect
+        focus = nil
+        askPlain = true
+        return false
     }
 
     // ------------------------------------------------------------- server --
@@ -215,6 +237,7 @@ struct AddServerFlow: View {
                 let client = auth.anonymousClient(url)
                 let publicUsers = (try? await client.publicUsers()) ?? []
                 let quick = await client.quickConnectEnabled()
+                if url != serverURL { plainAccepted = false }
                 serverURL = url
                 system = info
                 users = publicUsers
@@ -322,7 +345,7 @@ struct AddServerFlow: View {
     }
 
     private func signIn() {
-        guard let serverURL, !username.isEmpty, !busy else { return }
+        guard let serverURL, !username.isEmpty, !busy, mayConnect(serverURL, quickConnect: false) else { return }
         busy = true
         error = nil
         Task {
@@ -383,7 +406,7 @@ struct AddServerFlow: View {
     }
 
     private func startQuickConnect() {
-        guard let serverURL else { return }
+        guard let serverURL, mayConnect(serverURL, quickConnect: true) else { return }
         error = nil
         cancelQuickConnect()
         quickConnectTask = Task {

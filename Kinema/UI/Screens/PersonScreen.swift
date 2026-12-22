@@ -8,6 +8,7 @@ struct PersonScreen: View {
     @State private var person: Item?
     @State private var works: [Item] = []
     @State private var loaded = false
+    @State private var failed: String?
     @State private var bioOpen = false
 
     var body: some View {
@@ -44,7 +45,11 @@ struct PersonScreen: View {
                         .onTapGesture { withAnimation(theme.ease) { bioOpen.toggle() } }
                 }
 
-                if !loaded {
+                if works.isEmpty, let failed {
+                    EmptyState(icon: "wifi.exclamationmark", title: "Couldn't load this", message: failed) {
+                        Pill("Try again", icon: "arrow.clockwise", accent: true) { Task { await load() } }
+                    }
+                } else if !loaded {
                     LoadingView()
                 } else if works.isEmpty {
                     EmptyState(icon: "film", title: "Nothing on this server", message: "There's nothing with \(name) in your libraries.")
@@ -92,10 +97,16 @@ struct PersonScreen: View {
         query.sortBy = ["PremiereDate", "ProductionYear", "SortName"]
         query.descending = true
         query.limit = 300
-        async let worksLoad = (try? await client.items(query).items) ?? []
-        let (loadedPerson, loadedWorks) = await (personLoad, worksLoad)
-        person = loadedPerson
-        works = loadedWorks
-        loaded = true
+        let search = query
+        async let worksLoad = client.items(search).items
+        if let loadedPerson = await personLoad { person = loadedPerson }
+        do {
+            works = try await worksLoad
+            failed = nil
+            loaded = true
+        } catch {
+            let failure = JellyfinError.from(error)
+            if failure != .cancelled { failed = failure.localizedDescription }
+        }
     }
 }

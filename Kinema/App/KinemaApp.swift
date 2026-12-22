@@ -31,9 +31,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
-        Task { @MainActor in
-            AppGraph.shared.downloads.backgroundCompletion = completionHandler
-        }
+        AppGraph.shared.downloads.woken(for: identifier, done: completionHandler)
     }
 
     /** Turn the screen to [mask] (landscape for the player), and allow only that until changed again. */

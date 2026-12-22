@@ -489,6 +489,7 @@ private struct UpNextCard: View {
         HStack(spacing: 14) {
             ArtworkImage(image: next.image(.primary) ?? next.landscapeImage, width: 360, label: next.name, icon: "tv")
                 .frame(width: 132, height: 74)
+                .hidesSpoilers(of: next, image: next.image(.primary) ?? next.landscapeImage)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
                     if let left = player.upNextCountdown {

@@ -188,7 +188,7 @@ final class TrickplayThumbnails {
         else { return }
         loading.insert(tile)
         Task {
-            if let (data, _) = try? await URLSession.shared.data(from: url), let image = UIImage(data: data) {
+            if let data = try? await client.file(url), let image = UIImage(data: data) {
                 cache.setObject(image, forKey: NSNumber(value: tile))
                 onLoad()
             }
@@ -222,12 +222,11 @@ enum NowPlaying {
             player.togglePlay()
             return .success
         }
-        center.skipForwardCommand.preferredIntervals = [NSNumber(value: player.skipForwardSeconds)]
+        setIntervals(player)
         on(center.skipForwardCommand) { _ in
             player.skip(Double(player.skipForwardSeconds))
             return .success
         }
-        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: player.skipBackSeconds)]
         on(center.skipBackwardCommand) { _ in
             player.skip(-Double(player.skipBackSeconds))
             return .success
@@ -246,6 +245,13 @@ enum NowPlaying {
         center.previousTrackCommand.isEnabled = false
     }
 
+    /** How far the lock screen's buttons skip (Settings → Player), also after it's changed. */
+    static func setIntervals(_ player: PlayerModel) {
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: player.skipForwardSeconds)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: player.skipBackSeconds)]
+    }
+
     static func update(_ player: PlayerModel, artwork: UIImage? = nil) {
         guard let item = player.item else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -259,9 +265,7 @@ enum NowPlaying {
         info[MPNowPlayingInfoPropertyPlaybackRate] = player.isPlaying ? player.speed : 0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
-        if let artwork {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
-        }
+        info[MPMediaItemPropertyArtwork] = artwork.map { image in MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = player.nextEpisode != nil
     }

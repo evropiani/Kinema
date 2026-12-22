@@ -97,7 +97,12 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(image?.absoluteString, "https://example.com/jellyfin/Items/i1/Images/Backdrop/0?maxWidth=1280&quality=90&tag=t")
         XCTAssertEqual(client.absolute("/videos/x/master.m3u8?a=1")?.absoluteString, "https://example.com/jellyfin/videos/x/master.m3u8?a=1")
         XCTAssertEqual(client.subtitleURL(itemId: "i", mediaSourceId: "m", index: 3)?.absoluteString,
-                       "https://example.com/jellyfin/Videos/i/m/Subtitles/3/0/Stream.srt?ApiKey=abc")
+                       "https://example.com/jellyfin/Videos/i/m/Subtitles/3/0/Stream.srt")
+        // The token goes in the header, not in an address that ends up in logs.
+        let subtitle = client.request(for: client.subtitleURL(itemId: "i", mediaSourceId: "m", index: 3)!)
+        XCTAssertEqual(subtitle.value(forHTTPHeaderField: "Authorization"), client.authorization)
+        XCTAssertEqual(client.downloadURL(itemId: "i")?.query, nil)
+        XCTAssertEqual(client.trickplayTileURL(itemId: "i", width: 320, index: 2, mediaSourceId: "m")?.query, "MediaSourceId=m")
     }
 
     func testSendsTheAuthorizationHeader() {
@@ -487,5 +492,26 @@ final class VidHubSettingsTests: XCTestCase {
         let map = StreamRemap.indexMap(from: before.streams, to: after.streams)
         XCTAssertEqual(map, [0: 2, 1: 3, 2: 4, 3: 5, 4: 1])
         XCTAssertNil(map.values.first { $0 == 0 }, "the new subtitle is new")
+    }
+}
+
+final class LocalAddressTests: XCTestCase {
+    func testPlainHttpIsFineAtHome() throws {
+        let safe = [
+            "https://films.example.com", "http://192.168.1.20:8096", "http://10.0.0.4", "http://172.16.3.1:8096", "http://127.0.0.1",
+            "http://100.101.7.9:8096", "http://nas:8096", "http://nas.local:8096", "http://jellyfin.fritz.box", "http://nas.tail1234.ts.net",
+            "http://[fd12:3456::1]:8096", "http://[fe80::1]:8096", "http://[::1]:8096",
+        ]
+        for address in safe { XCTAssertTrue(LocalAddress.isSafe(try XCTUnwrap(URL(string: address))), address) }
+    }
+
+    func testPlainHttpElsewhereIsNot() throws {
+        let open = [
+            "http://films.example.com", "http://8.8.8.8:8096", "http://172.32.0.1", "http://100.128.0.1", "http://192.169.1.1",
+            "http://10.0.0.4.example.com", "http://local.example.com", "http://[2001:db8::1]:8096",
+        ]
+        for address in open { XCTAssertFalse(LocalAddress.isSafe(try XCTUnwrap(URL(string: address))), address) }
+        XCTAssertFalse(LocalAddress.isLocal("134744072"), "8.8.8.8 written as one number")
+        XCTAssertFalse(LocalAddress.isLocal(""))
     }
 }

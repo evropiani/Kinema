@@ -348,6 +348,8 @@ private struct EpisodePanel: View {
                     HStack(spacing: 12) {
                         ArtworkImage(image: episode.image(.primary) ?? episode.landscapeImage, width: 320, label: episode.name, icon: "tv")
                             .frame(width: 112, height: 63)
+                            // The one playing is no secret any more.
+                            .hidesSpoilers(of: episode, image: episode.image(.primary) ?? episode.landscapeImage, watched: current ? true : nil)
                             .overlay(alignment: .bottom) {
                                 if let progress { WatchProgress(value: progress, height: 3).padding(5) }
                             }

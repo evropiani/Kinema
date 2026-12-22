@@ -14,6 +14,33 @@ struct WhatsNewItem: Identifiable {
  */
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.1": [
+            WhatsNewItem(
+                icon: "bookmark.fill",
+                title: "Your place is safe",
+                text: "Closing a video before it had loaded could set its resume point back to the start. That's fixed."
+            ),
+            WhatsNewItem(
+                icon: "arrow.down.circle.fill",
+                title: "Downloads you can rely on",
+                text: "Kinema checks that all of a download is there and goes on with it if not. Each account has its own downloads, also with two accounts on one server."
+            ),
+            WhatsNewItem(
+                icon: "lock.fill",
+                title: "Signing out signs out of everything",
+                text: "The sign-in ends on the server, running downloads stop, and the account's Seerr sign-in goes too. Kinema also asks before it sends a password without encryption outside your home network."
+            ),
+            WhatsNewItem(
+                icon: "eye.slash.fill",
+                title: "Hide spoilers everywhere",
+                text: "It now covers the pictures on Home, on an episode's page, in Downloads, in Up Next and in the player, too."
+            ),
+            WhatsNewItem(
+                icon: "wrench.and.screwdriver.fill",
+                title: "Many smaller fixes",
+                text: "Screenshots and GIFs work for every video, the X on Up Next counts, and pages say when the server can't be reached, with a button to try again."
+            ),
+        ],
         "1.8.0": [
             WhatsNewItem(
                 icon: "checkmark.circle.fill",

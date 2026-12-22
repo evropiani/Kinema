@@ -77,8 +77,7 @@ struct DownloadOptionsSheet: View {
             WideButton(title: replacing ? "Download Again" : "Download", icon: "arrow.down.circle.fill", prominent: true) {
                 let graph = AppGraph.shared
                 if languages.count > 1 { graph.settings.update { $0.downloadAudioLanguage = audio } }
-                if replacing { for item in items { graph.downloads.remove(item.id) } }
-                graph.downloads.download(items, quality: quality, audioLanguage: audio)
+                graph.downloads.download(items, quality: quality, audioLanguage: audio, replacing: replacing)
                 onDone()
             }
         }
@@ -96,7 +95,7 @@ struct DownloadOptionsSheet: View {
         guard let bitrate = option.maxBitrate else {
             return "The file as it is (MKV and other formats are repackaged by the server, without losing quality)."
         }
-        let bytes = Int64(Double(bitrate) / 8 * runtime)
+        let bytes = Whole.int64(Double(bitrate) / 8 * runtime)
         return runtime > 0 ? "Converted by the server · about \(Format.fileSize(bytes))" : "Converted by the server"
     }
 }

@@ -26,6 +26,15 @@ final class AppGraph {
 
     private init() {
         _ = (library, downloads, player, actions, syncPlay, requests)
+        auth.observeLeaving { [unowned self] in
+            guard self.player.item != nil else { return nil }
+            self.player.close()
+            return self.player.lastReport
+        }
+        auth.observeSignOut { [unowned self] id in
+            self.downloads.deleteDataFor(id)
+            self.requests.forget(id)
+        }
         auth.observeActive { [unowned self] _ in
             self.syncPlay.accountChanged()
             self.requests.reload()

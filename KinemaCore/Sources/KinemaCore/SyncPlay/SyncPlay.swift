@@ -57,7 +57,7 @@ enum ServerDate {
     /** As the server reads it, to the millisecond: "2026-12-13T15:48:54.123Z". */
     static func format(_ date: Date) -> String {
         // Whole milliseconds first, so 05.678 isn't written as 05.677.
-        let total = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let total = Whole.int64((date.timeIntervalSince1970 * 1000).rounded())
         var seconds = total / 1000
         var millis = Int(total % 1000)
         if millis < 0 { millis += 1000; seconds -= 1 }

@@ -125,8 +125,8 @@ enum IntroDatabase {
             var start_sec: Double?
             var end_sec: Double?
 
-            var start: Int64? { start_ms ?? start_sec.map { Int64(($0 * 1000).rounded()) } }
-            var end: Int64? { end_ms ?? end_sec.map { Int64(($0 * 1000).rounded()) } }
+            var start: Int64? { start_ms ?? start_sec.map { Whole.int64(($0 * 1000).rounded()) } }
+            var end: Int64? { end_ms ?? end_sec.map { Whole.int64(($0 * 1000).rounded()) } }
         }
         var intro: Stamp?
         var recap: Stamp?

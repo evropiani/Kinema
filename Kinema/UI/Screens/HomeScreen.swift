@@ -22,6 +22,8 @@ struct HomeScreen: View {
     @State private var genres: [Item] = []
     @State private var loaded = false
     @State private var error: String?
+    /** The account what's shown belongs to. */
+    @State private var shownFor: Int?
     @State private var heroIndex = 0
     @State private var hour = Calendar.current.component(.hour, from: Date())
 
@@ -69,7 +71,8 @@ struct HomeScreen: View {
         }
         .refreshable { await load() }
         .kinemaScreen()
-        .task(id: "\(graph.auth.generation)-\(graph.library.version)") { await load() }
+        // Again by itself when the connection comes back.
+        .task(id: "\(graph.auth.generation)-\(graph.library.version)-\(graph.network.online)") { await load() }
         .onAppear { hour = Calendar.current.component(.hour, from: Date()) }
     }
 
@@ -162,54 +165,76 @@ struct HomeScreen: View {
     private func load() async {
         let graph = AppGraph.shared
         guard let client = graph.auth.client else { return }
+        if shownFor != graph.auth.generation {
+            // Another account: nothing of the last one stays, even if this one can't load.
+            shownFor = graph.auth.generation
+            featured = []
+            resume = []
+            nextUp = []
+            latest = []
+            favorites = []
+            collections = []
+            genres = []
+            error = nil
+            loaded = false
+        }
         await graph.library.loadViews()
         let views = graph.library.videoViews.filter { !theme.settings.hiddenLibraries.contains($0.id) }
         let wanted = Set(sections)
 
-        async let featuredLoad: [Item] = wanted.contains(.hero) ? await Self.featured(client) : []
-        async let resumeLoad: [Item] = wanted.contains(.continueWatching) ? ((try? await client.resume(limit: 16)) ?? []) : []
-        async let nextUpLoad: [Item] = wanted.contains(.nextUp) || theme.settings.mergeNextUp ? ((try? await client.nextUp(limit: 16)) ?? []) : []
-        async let favoritesLoad: [Item] = wanted.contains(.favorites) ? await Self.favorites(client) : []
-        async let collectionsLoad: [Item] = wanted.contains(.collections) ? await Self.collections(client) : []
-        async let genresLoad: [Item] = wanted.contains(.genres) ? ((try? await client.genres(parentId: nil, types: ["Movie", "Series"])) ?? []) : []
+        // Nil for a part that couldn't be loaded, which is not the same as empty.
+        async let featuredLoad: [Item]? = wanted.contains(.hero) ? await Self.featured(client) : []
+        async let resumeLoad: [Item]? = wanted.contains(.continueWatching) ? (try? await client.resume(limit: 16)) : []
+        async let nextUpLoad: [Item]? = wanted.contains(.nextUp) || theme.settings.mergeNextUp ? (try? await client.nextUp(limit: 16)) : []
+        async let favoritesLoad: [Item]? = wanted.contains(.favorites) ? await Self.favorites(client) : []
+        async let collectionsLoad: [Item]? = wanted.contains(.collections) ? await Self.collections(client) : []
+        async let genresLoad: [Item]? = wanted.contains(.genres) ? (try? await client.genres(parentId: nil, types: ["Movie", "Series"])) : []
 
         var shelves: [LatestShelf] = []
+        var shelfFailed = false
         if wanted.contains(.latest) {
-            await withTaskGroup(of: (Int, LatestShelf?).self) { group in
+            await withTaskGroup(of: (Int, Item, [Item]?).self) { group in
                 for (index, view) in views.enumerated() where view.collectionType != "boxsets" {
                     group.addTask {
-                        let items = (try? await client.latest(parentId: view.id, limit: 16)) ?? []
-                        return (index, items.isEmpty ? nil : LatestShelf(library: view, items: items))
+                        (index, view, try? await client.latest(parentId: view.id, limit: 16))
                     }
                 }
                 var collected: [(Int, LatestShelf)] = []
-                for await (index, shelf) in group {
-                    if let shelf { collected.append((index, shelf)) }
+                for await (index, view, items) in group {
+                    guard let items else {
+                        shelfFailed = true
+                        continue
+                    }
+                    if !items.isEmpty { collected.append((index, LatestShelf(library: view, items: items))) }
                 }
                 shelves = collected.sorted { $0.0 < $1.0 }.map(\.1)
             }
         }
 
         let results = await (featuredLoad, resumeLoad, nextUpLoad, favoritesLoad, collectionsLoad, genresLoad)
-        // A server that answered nothing at all is probably unreachable.
-        if views.isEmpty && results.0.isEmpty && results.1.isEmpty {
+        // Left, or another account chosen, meanwhile.
+        guard !Task.isCancelled, graph.auth.client === client else { return }
+        let parts = [results.0, results.1, results.2, results.3, results.4, results.5]
+        var problem: String?
+        if !graph.library.viewsLoaded || shelfFailed || parts.contains(where: { $0 == nil }) {
+            // Something didn't load: is the server there at all?
             do {
                 _ = try await client.views()
             } catch {
-                self.error = JellyfinError.from(error).localizedDescription
-                loaded = true
-                return
+                problem = JellyfinError.from(error).localizedDescription
             }
+            guard !Task.isCancelled, graph.auth.client === client else { return }
         }
-        error = nil
-        featured = results.0
+        error = problem
+        // What couldn't be loaded stays as it was.
+        if let items = results.0 { featured = items }
         if heroIndex >= featured.count { heroIndex = 0 }
-        resume = results.1
-        nextUp = results.2
-        favorites = results.3
-        collections = results.4
-        genres = results.5
-        latest = shelves
+        if let items = results.1 { resume = items }
+        if let items = results.2 { nextUp = items }
+        if let items = results.3 { favorites = items }
+        if let items = results.4 { collections = items }
+        if let items = results.5 { genres = items }
+        if !shelfFailed && graph.library.viewsLoaded || latest.isEmpty { latest = shelves }
         loaded = true
         #if DEBUG
         ScreenshotDriver.noteLoaded("home")
@@ -217,7 +242,7 @@ struct HomeScreen: View {
     }
 
     /** Recently added films and shows that have a backdrop to show off. */
-    private static func featured(_ client: JellyfinClient) async -> [Item] {
+    private static func featured(_ client: JellyfinClient) async -> [Item]? {
         var query = ItemQuery(includeTypes: ["Movie", "Series"])
         query.sortBy = ["DateCreated"]
         query.descending = true
@@ -225,23 +250,22 @@ struct HomeScreen: View {
         query.limit = 10
         query.fields = ItemFields.card + ["Taglines"]
         query.imageTypeLimit = 1
-        let items = (try? await client.items(query).items) ?? []
-        return items.filter { $0.backdropImage != nil }
+        return try? await client.items(query).items.filter { $0.backdropImage != nil }
     }
 
-    private static func favorites(_ client: JellyfinClient) async -> [Item] {
+    private static func favorites(_ client: JellyfinClient) async -> [Item]? {
         var query = ItemQuery(includeTypes: ["Movie", "Series", "BoxSet", "Episode"])
         query.filters = ["IsFavorite"]
         query.sortBy = ["SortName"]
         query.limit = 24
-        return (try? await client.items(query).items) ?? []
+        return try? await client.items(query).items
     }
 
-    private static func collections(_ client: JellyfinClient) async -> [Item] {
+    private static func collections(_ client: JellyfinClient) async -> [Item]? {
         var query = ItemQuery(includeTypes: ["BoxSet"])
         query.sortBy = ["SortName"]
         query.limit = 24
-        return (try? await client.items(query).items) ?? []
+        return try? await client.items(query).items
     }
 }
 

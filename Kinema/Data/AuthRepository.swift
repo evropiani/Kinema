@@ -41,6 +41,8 @@ final class AuthRepository {
 
     @ObservationIgnored let info: ClientInfo
     @ObservationIgnored private var listeners: [(ServerProfile?) -> Void] = []
+    @ObservationIgnored private var leaving: [() -> Task<Void, Never>?] = []
+    @ObservationIgnored private var forgetting: [(String) -> Void] = []
 
     init() {
         let defaults = UserDefaults.standard
@@ -68,6 +70,25 @@ final class AuthRepository {
 
     func observeActive(_ listener: @escaping (ServerProfile?) -> Void) {
         listeners.append(listener)
+    }
+
+    /**
+     * Called just before another account takes over, while the one in use
+     * still works: what's playing is closed and reported as that account.
+     */
+    func observeLeaving(_ listener: @escaping () -> Task<Void, Never>?) {
+        leaving.append(listener)
+    }
+
+    /** Called with the id of an account that's signed out, to forget what belongs to it. */
+    func observeSignOut(_ listener: @escaping (String) -> Void) {
+        forgetting.append(listener)
+    }
+
+    /** Wind down the account in use; what still has to reach its server. */
+    @discardableResult
+    private func leave() -> [Task<Void, Never>] {
+        leaving.compactMap { $0() }
     }
 
     /** A client for a server that isn't signed in yet. */
@@ -111,6 +132,7 @@ final class AuthRepository {
             userImageTag: result.user.primaryImageTag,
             addedAt: profiles.first { $0.id == id }?.addedAt ?? Date()
         )
+        if id != activeId { leave() }
         _ = Keychain.set(result.accessToken, for: id)
         profiles.removeAll { $0.id == id }
         profiles.append(profile)
@@ -125,8 +147,12 @@ final class AuthRepository {
 
     func switchTo(_ id: String) {
         guard id != activeId, profiles.contains(where: { $0.id == id }) else { return }
+        leave()
         activeId = id
         save()
+        // What the last account may do says nothing about this one.
+        user = nil
+        serverVersion = nil
         rebuildClient()
         changed()
         Task { await refreshUser() }
@@ -134,14 +160,26 @@ final class AuthRepository {
 
     /** Sign out of one account (the token is ended on the server too). */
     func signOut(_ id: String? = nil) {
-        guard let id = id ?? activeId else { return }
-        if id == activeId, let client { Task { await client.logout() } }
+        guard let id = id ?? activeId, let profile = profiles.first(where: { $0.id == id }) else { return }
+        let last = id == activeId ? leave() : []
+        if let url = profile.url, let token = Keychain.get(id) {
+            let client = JellyfinClient(baseURL: url, info: info, token: token, userId: profile.userId)
+            Task {
+                // Where the last thing stopped goes first, while the token still works.
+                for task in last { await task.value }
+                await client.logout()
+            }
+        }
+        forgetting.forEach { $0(id) }
         Keychain.delete(id)
         profiles.removeAll { $0.id == id }
         if activeId == id {
             activeId = profiles.last?.id
+            user = nil
+            serverVersion = nil
             rebuildClient()
             changed()
+            Task { await refreshUser() }
         }
         save()
     }
@@ -166,7 +204,10 @@ final class AuthRepository {
                 }
             }
         } catch JellyfinError.unauthorized {
-            // The token was revoked on the server: sign in again.
+            // The token was revoked on the server: sign in again. Only if it
+            // is this server that says so, not something else at its address.
+            guard let profile = active, let system = try? await client.publicInfo(timeout: 10),
+                  profile.serverId == profile.serverUrl || JellyfinId.same(system.id, profile.serverId) else { return }
             if client === self.client, let id = activeId {
                 Keychain.delete(id)
                 self.client = nil

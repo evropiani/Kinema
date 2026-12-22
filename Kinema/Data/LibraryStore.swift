@@ -14,6 +14,8 @@ final class LibraryStore {
     /** The user's libraries, in their order. */
     private(set) var views: [Item] = []
     private(set) var viewsLoaded = false
+    /** Why the libraries couldn't be loaded, if so. */
+    private(set) var viewsError: String?
     /** Bumped when something changed that lists should reload for. */
     private(set) var version = 0
 
@@ -30,6 +32,7 @@ final class LibraryStore {
     func reset() {
         views = []
         viewsLoaded = false
+        viewsError = nil
         playedOverrides = [:]
         favoriteOverrides = [:]
         positionOverrides = [:]
@@ -53,9 +56,16 @@ final class LibraryStore {
 
     func loadViews(force: Bool = false) async {
         guard force || !viewsLoaded, let client = graph.auth.client else { return }
-        if let loaded = try? await client.views() {
+        do {
+            let loaded = try await client.views()
+            guard graph.auth.client === client else { return }
             views = loaded
             viewsLoaded = true
+            viewsError = nil
+        } catch {
+            let failure = JellyfinError.from(error)
+            guard graph.auth.client === client, failure != .cancelled else { return }
+            viewsError = failure.localizedDescription
         }
     }
 
@@ -111,17 +121,19 @@ final class LibraryStore {
 
     /** Watched or not, at once, and on the server; back if the server says no. */
     func setPlayed(_ item: Item, _ played: Bool) async -> String? {
+        guard let client = graph.auth.client else { return "You're not signed in." }
         let before = playedOverrides[item.id]
         let beforePosition = positionOverrides[item.id]
         playedOverrides[item.id] = played
         // Either way it starts from the beginning next time.
         positionOverrides[item.id] = 0
-        guard let client = graph.auth.client else { return "You're not signed in." }
         do {
             _ = try await client.setPlayed(item.id, played)
             version += 1
             return nil
         } catch {
+            // Another account was chosen meanwhile: nothing of this one is shown.
+            guard graph.auth.client === client else { return nil }
             playedOverrides[item.id] = before
             positionOverrides[item.id] = beforePosition
             return JellyfinError.from(error).localizedDescription
@@ -129,14 +141,15 @@ final class LibraryStore {
     }
 
     func setFavorite(_ item: Item, _ favorite: Bool) async -> String? {
+        guard let client = graph.auth.client else { return "You're not signed in." }
         let before = favoriteOverrides[item.id]
         favoriteOverrides[item.id] = favorite
-        guard let client = graph.auth.client else { return "You're not signed in." }
         do {
             _ = try await client.setFavorite(item.id, favorite)
             version += 1
             return nil
         } catch {
+            guard graph.auth.client === client else { return nil }
             favoriteOverrides[item.id] = before
             return JellyfinError.from(error).localizedDescription
         }

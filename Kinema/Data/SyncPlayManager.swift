@@ -102,6 +102,8 @@ final class SyncPlayManager {
         do {
             try await client.syncPlayCreate(name: name)
             await waitForGroup()
+            // Not made after all: the next party joined doesn't start with it.
+            if group == nil { startWith = nil }
         } catch {
             startWith = nil
             graph.messages.error(describe(error, doing: "start a watch party"))
@@ -189,7 +191,7 @@ final class SyncPlayManager {
         let delay = reconnectDelay
         reconnectDelay = min(30, reconnectDelay * 2)
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: Whole.nanoseconds(delay))
             guard !Task.isCancelled, let self else { return }
             self.reconnectTask = nil
             guard self.wantedGroupId != nil, !self.socket.isOpen, let client = self.client else { return }
@@ -320,7 +322,7 @@ final class SyncPlayManager {
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
             let now = queue.map { $0.position(at: time.toServer(Date())) } ?? position
-            player.open(item, startTicks: Ticks.from(now), mediaSourceId: nil)
+            player.open(item, startTicks: Ticks.from(now), mediaSourceId: nil, following: true)
         }
     }
 
@@ -407,7 +409,7 @@ final class SyncPlayManager {
                 if abs(player.groupPosition - seconds) > SyncCorrection.seekThreshold { player.groupSeek(to: seconds) }
                 settleUntil = Date().addingTimeInterval(delay + 1.5)
                 scheduled = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    try? await Task.sleep(nanoseconds: Whole.nanoseconds(delay))
                     guard !Task.isCancelled, let self else { return }
                     self.graph.player.groupPlay()
                 }
@@ -441,7 +443,7 @@ final class SyncPlayManager {
             return
         }
         scheduled = Task {
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: Whole.nanoseconds(delay))
             guard !Task.isCancelled else { return }
             action(player)
         }
@@ -470,7 +472,7 @@ final class SyncPlayManager {
             settleUntil = Date().addingTimeInterval(seconds + 0.75)
             rateTask?.cancel()
             rateTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: Whole.nanoseconds(seconds))
                 guard !Task.isCancelled, let self else { return }
                 self.graph.player.groupRate(1)
             }
@@ -513,12 +515,12 @@ final class SyncPlayManager {
                 guard let self, let client = self.client else { return }
                 if let measurement = try? await client.measureTime() {
                     self.time.add(measurement)
-                    try? await client.syncPlayPing(milliseconds: Int64((self.time.ping * 1000).rounded()))
+                    try? await client.syncPlayPing(milliseconds: Whole.int64((self.time.ping * 1000).rounded()))
                 }
                 count += 1
                 // Quickly at first, then now and then.
                 let wait: Double = count < 4 ? 1 : 30
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: Whole.nanoseconds(wait))
             }
         }
     }
@@ -619,6 +621,7 @@ final class SyncPlayManager {
 
     private func ended(message: String?) {
         let wasFollowing = isFollowing
+        startWith = nil
         group = nil
         queue = nil
         lastCommand = nil

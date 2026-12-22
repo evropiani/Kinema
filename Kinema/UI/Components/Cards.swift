@@ -54,6 +54,31 @@ struct ItemMenu: View {
     }
 }
 
+/**
+ * Settings → General → Hide spoilers: blurs a picture taken from an episode
+ * that hasn't been watched yet. A show's own poster or backdrop gives nothing
+ * away, so those stay as they are.
+ */
+private struct SpoilerBlur: ViewModifier {
+    @Environment(\.kinema) private var theme
+    let item: Item
+    let image: ImageRef?
+    let watched: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let hidden = theme.settings.hideSpoilers && item.kind == .episode && !watched && (image == nil || image?.itemId == item.id)
+        content.blur(radius: hidden ? radius : 0)
+    }
+}
+
+extension View {
+    /** Goes on the picture itself, before it's clipped to its shape. */
+    func hidesSpoilers(of item: Item, image: ImageRef?, watched: Bool? = nil, radius: CGFloat = 14) -> some View {
+        modifier(SpoilerBlur(item: item, image: image, watched: watched ?? AppGraph.shared.library.isPlayed(item), radius: radius))
+    }
+}
+
 /** A portrait poster with its title underneath: films, shows, seasons, collections. */
 struct PosterCard: View {
     @Environment(\.kinema) private var theme
@@ -70,7 +95,10 @@ struct PosterCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear
                     .aspectRatio(2 / 3, contentMode: .fit)
-                    .overlay { ArtworkImage(image: item.posterImage, width: 360, label: item.name, icon: icon) }
+                    .overlay {
+                        ArtworkImage(image: item.posterImage, width: 360, label: item.name, icon: icon)
+                            .hidesSpoilers(of: item, image: item.posterImage)
+                    }
                     .overlay(alignment: .topTrailing) {
                         WatchedBadge(played: played, unplayed: item.kind == .series || item.kind == .season ? item.unplayedCount : nil)
                             .padding(6)
@@ -149,7 +177,10 @@ struct LandscapeCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { ArtworkImage(image: item.landscapeImage ?? item.posterImage, width: 540, label: item.seriesName ?? item.name) }
+                    .overlay {
+                        ArtworkImage(image: item.landscapeImage ?? item.posterImage, width: 540, label: item.seriesName ?? item.name)
+                            .hidesSpoilers(of: item, image: item.landscapeImage ?? item.posterImage)
+                    }
                     .overlay {
                         LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                     }

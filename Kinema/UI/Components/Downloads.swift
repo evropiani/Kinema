@@ -48,6 +48,7 @@ struct DownloadRow: View {
                 if let selection { SelectionCircle(mark: selection.wrappedValue.mark([record.id])) }
                 ArtworkImage(image: episode ? item.landscapeImage : item.posterImage, width: 300, label: item.name, localURL: downloads.imageURL(episode ? record.backdropFile : record.posterFile))
                     .frame(width: episode ? 112 : 52, height: episode ? 63 : 78)
+                    .hidesSpoilers(of: item, image: episode ? item.landscapeImage : item.posterImage, watched: watched)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(alignment: .topTrailing) {
                         WatchedBadge(played: watched).scaleEffect(0.8, anchor: .topTrailing).padding(3)

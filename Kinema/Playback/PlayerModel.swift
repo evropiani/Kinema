@@ -103,6 +103,17 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var skippedSegments: Set<String> = []
     @ObservationIgnored private var upNextDismissed = false
     @ObservationIgnored private var startPosition: Double = 0
+    /**
+     * What's in the player has begun to play. Until then its clock says
+     * nothing (0:00), and telling the server so would wipe the resume point.
+     */
+    @ObservationIgnored private var started = false
+    /** The server knows that this has stopped, and nothing has played since. */
+    @ObservationIgnored private var stopTold = false
+    /** Telling the server where the last thing stopped: signing out waits for it. */
+    @ObservationIgnored private(set) var lastReport: Task<Void, Never>?
+    /** Counts up with every choice of subtitles, so a slow file doesn't show over a newer choice. */
+    @ObservationIgnored private var subtitleLoad = 0
     @ObservationIgnored private var speedBeforeHold: Double = 1
     @ObservationIgnored private var triedWithoutDirectPlay = false
     @ObservationIgnored private var restoringFromPiP = false
@@ -116,7 +127,7 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
     /** Recording a GIF of what's playing. */
     private(set) var recordingGIF = false
-    @ObservationIgnored private var gifTask: Task<Void, Never>?
+    @ObservationIgnored private var gifRun = 0
     /** The server's own segments, and what the online databases have, merged with the marks into [segments]. */
     @ObservationIgnored private var serverSegments: [MediaSegment] = []
     @ObservationIgnored private var onlineFound: [IntroDatabase.Found] = []
@@ -132,6 +143,10 @@ final class PlayerModel: NSObject {
         observePlayer()
         observeApp()
         NowPlaying.register(self)
+        graph.settings.observe { [weak self] old, new in
+            guard let self, old.skipForward != new.skipForward || old.skipBack != new.skipBack else { return }
+            NowPlaying.setIntervals(self)
+        }
     }
 
     var skipForwardSeconds: Int { graph.settings.settings.skipForward }
@@ -151,24 +166,28 @@ final class PlayerModel: NSObject {
 
     // ---------------------------------------------------------- opening --
 
-    /** Play [item] from [startTicks], with the version [mediaSourceId] (or the first). */
-    func open(_ item: Item, startTicks: Int64, mediaSourceId: String?) {
+    /**
+     * Play [item] from [startTicks], with the version [mediaSourceId] (or the
+     * first). One that follows by itself is [following]: it stays in Picture
+     * in Picture if that's where the last one played.
+     */
+    func open(_ item: Item, startTicks: Int64, mediaSourceId: String?, following: Bool = false) {
         if let record = graph.downloads.record(item.id), record.isDone, mediaSourceId == nil || mediaSourceId == record.mediaSourceId {
-            openOffline(record, startTicks: startTicks)
+            openOffline(record, startTicks: startTicks, following: following)
             return
         }
-        begin(item)
+        begin(item, following: following)
         startPosition = Ticks.seconds(startTicks)
         loadTask = Task { await self.load(item, sourceId: mediaSourceId, at: startPosition) }
     }
 
     /** Play a download, with no server needed. */
-    func openOffline(_ record: DownloadRecord, startTicks: Int64? = nil) {
+    func openOffline(_ record: DownloadRecord, startTicks: Int64? = nil, following: Bool = false) {
         guard let url = graph.downloads.fileURL(for: record) else {
             graph.messages.error("The downloaded file is missing.")
             return
         }
-        begin(record.item)
+        begin(record.item, following: following)
         offline = record
         startPosition = Ticks.seconds(startTicks ?? record.resumeTicks)
         let settings = graph.settings.settings
@@ -198,10 +217,14 @@ final class PlayerModel: NSObject {
         graph.messages.show(refreshed.added == 1 ? "1 new subtitle saved with the download" : "\(refreshed.added) new subtitles saved with the download")
     }
 
-    private func begin(_ item: Item) {
+    private func begin(_ item: Item, following: Bool = false) {
         stopSession(report: true)
         discardPreload()
         session += 1
+        started = false
+        stopTold = false
+        subtitleLoad += 1
+        let floating = following && pipActive
         self.item = item
         offline = nil
         stream = nil
@@ -213,7 +236,6 @@ final class PlayerModel: NSObject {
         secondaryIndex = nil
         subtitleDelay = 0
         burnedIn = false
-        maxBitrateOverride = nil
         segments = []
         serverSegments = []
         onlineFound = []
@@ -246,13 +268,21 @@ final class PlayerModel: NSObject {
         nowPlayingArtwork = nil
         trickplay = TrickplayThumbnails(item: item, mediaSourceId: item.primarySource?.id)
         showControls()
-        if !graph.ui.playerOpen {
-            graph.ui.playerOpen = true
-            // A fresh start; the next episode keeps the orientation chosen for this one.
-            portrait = false
-            orientationChosen = false
+        if !floating {
+            if !graph.ui.playerOpen {
+                graph.ui.playerOpen = true
+                // A fresh start; the next episode keeps the orientation and quality chosen for this one.
+                portrait = false
+                orientationChosen = false
+                maxBitrateOverride = nil
+            }
+            if pipActive, pip?.isPictureInPictureActive == true {
+                // Picked while the last one floated: this one takes the screen.
+                restoringFromPiP = true
+                pip?.stopPictureInPicture()
+            }
+            AppDelegate.lock(playerOrientation)
         }
-        AppDelegate.lock(playerOrientation)
         graph.downloads.pauseForPlayback(settings.pauseDownloadsWhilePlaying)
         loadArtwork(item)
     }
@@ -294,10 +324,14 @@ final class PlayerModel: NSObject {
                 maxBitrate: maxBitrateOverride ?? graph.maxBitrate,
                 capped: maxBitrateOverride != nil
             )
-            guard mySession == session else { return }
+            // Closed, or asked again (another language or quality), meanwhile.
+            guard mySession == session, !Task.isCancelled else {
+                letGo(prepared.stream)
+                return
+            }
             await apply(prepared, at: position, asset: nil)
         } catch {
-            guard mySession == session else { return }
+            guard mySession == session, !Task.isCancelled else { return }
             phase = .failed((error as? PlaybackFailure)?.message ?? JellyfinError.from(error).localizedDescription)
         }
     }
@@ -401,6 +435,10 @@ final class PlayerModel: NSObject {
         itemObservations.forEach { $0.invalidate() }
         itemObservations = []
         readyHandled = false
+        started = false
+        // Screenshots take their pictures from the item they were made for.
+        videoOutput = nil
+        clock.position = position
         // The maximum cache, as seconds of this stream to load ahead.
         let bitrate: Int? = {
             guard let stream else { return nil }
@@ -441,8 +479,12 @@ final class PlayerModel: NSObject {
         let seconds = playerItem.duration.seconds
         if seconds.isFinite && seconds > 0 { clock.duration = seconds }
         phase = .ready
+        let mySession = session
         let begin: () -> Void = { [weak self] in
-            guard let self else { return }
+            // Closed, or on to something else, while it went to its place.
+            guard let self, mySession == self.session, playerItem === self.player.currentItem else { return }
+            self.started = true
+            self.stopTold = false
             self.surface.playerLayer.opacity = 1
             self.applyAudioSelection()
             if self.inGroup {
@@ -497,6 +539,7 @@ final class PlayerModel: NSObject {
         triedWithoutDirectPlay = true
         let position = max(clock.position, startPosition)
         phase = .loading
+        loadTask?.cancel()
         loadTask = Task { await self.load(item, sourceId: stream?.source.id, at: position, keepTracks: true) }
     }
 
@@ -520,7 +563,7 @@ final class PlayerModel: NSObject {
     func retry() {
         guard let item else { return }
         if let offline {
-            openOffline(offline, startTicks: Ticks.from(clock.position))
+            openOffline(offline, startTicks: Ticks.from(max(clock.position, startPosition)))
             return
         }
         let position = max(clock.position, startPosition)
@@ -548,6 +591,9 @@ final class PlayerModel: NSObject {
         stream = nil
         offline = nil
         phase = .idle
+        started = false
+        videoOutput = nil
+        maxBitrateOverride = nil
         graph.ui.playerOpen = false
         AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
         NowPlaying.clear()
@@ -567,6 +613,8 @@ final class PlayerModel: NSObject {
         reportTask?.cancel()
         reportTask = nil
         if report, item != nil { reportStopped() }
+        // A GIF being recorded ends with what it's of (and is saved).
+        recordingGIF = false
         player.pause()
         session += 1
     }
@@ -693,6 +741,7 @@ final class PlayerModel: NSObject {
 
     func setQuality(_ bitrate: Int?) {
         maxBitrateOverride = bitrate
+        discardPreload()
         reload()
     }
 
@@ -858,27 +907,39 @@ final class PlayerModel: NSObject {
     }
 
     private func loadSubtitles() async {
-        primaryTrack = await track(for: burnedIn ? nil : subtitleIndex)
-        secondaryTrack = await track(for: secondaryIndex == subtitleIndex ? nil : secondaryIndex)
+        subtitleLoad += 1
+        let mine = subtitleLoad
+        let first = burnedIn ? nil : subtitleIndex
+        let second = secondaryIndex == subtitleIndex ? nil : secondaryIndex
+        let primary = await track(for: first)
+        guard mine == subtitleLoad else { return }
+        let secondary = await track(for: second)
+        // Something else was picked, or another video opened, in the meantime.
+        guard mine == subtitleLoad else { return }
+        primaryTrack = primary ?? .empty
+        secondaryTrack = secondary ?? .empty
         updateSubtitles(at: clock.position)
+        if (first != nil && primary == nil) || (second != nil && secondary == nil) {
+            graph.messages.error("Couldn't load the subtitles.")
+        }
     }
 
-    private func track(for index: Int?) async -> SubtitleTrack {
+    /** The lines of the track [index]; nil when it couldn't be loaded. */
+    private func track(for index: Int?) async -> SubtitleTrack? {
         guard let index, let item else { return .empty }
+        // Read apart from the interface: a long film has thousands of lines.
+        func read(_ data: Data) async -> SubtitleTrack {
+            await Task.detached(priority: .userInitiated) { SubtitleTrack.parse(data) }.value
+        }
         if let offline, let saved = offline.subtitles.first(where: { $0.index == index }) {
-            guard let url = graph.downloads.subtitleURL(offline, saved), let data = try? Data(contentsOf: url) else { return .empty }
-            return SubtitleTrack.parse(data)
+            guard let url = graph.downloads.subtitleURL(offline, saved), let data = try? Data(contentsOf: url) else { return nil }
+            return await read(data)
         }
         guard let client = graph.auth.client, let source = stream?.source ?? item.primarySource,
               let url = client.subtitleURL(itemId: item.id, mediaSourceId: source.id, index: index)
         else { return .empty }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            return SubtitleTrack.parse(data)
-        } catch {
-            graph.messages.error("Couldn't load the subtitles.")
-            return .empty
-        }
+        guard let data = try? await client.file(url, timeout: 60) else { return nil }
+        return await read(data)
     }
 
     private func updateSubtitles(at time: Double) {
@@ -1132,19 +1193,19 @@ final class PlayerModel: NSObject {
         countdownTask?.cancel()
         let library = graph.library
         if let record = graph.downloads.record(next.id), record.isDone {
-            openOffline(record)
+            openOffline(record, following: true)
             return
         }
         // Prepared ahead: start straight away, with the asset already loading.
         if let ready = preloaded, ready.id == next.id {
             preloaded = nil
-            begin(ready.prepared.item)
+            begin(ready.prepared.item, following: true)
             startPosition = Ticks.seconds(library.resumeTicks(next))
             let position = startPosition
             loadTask = Task { await self.apply(ready.prepared, at: position, asset: ready.asset) }
             return
         }
-        open(library.current(next), startTicks: library.resumeTicks(next), mediaSourceId: nil)
+        open(library.current(next), startTicks: library.resumeTicks(next), mediaSourceId: nil, following: true)
     }
 
     // ---------------------------------------------------------- preloading --
@@ -1167,13 +1228,20 @@ final class PlayerModel: NSObject {
         graph.onlineSegments.prefetch(seed)
         preloadTask = Task {
             defer { if mySession == self.session { self.preloadTask = nil } }
-            guard let prepared = try? await self.prepare(seed, sourceId: nil, at: start, tracks: nil, allowDirectPlay: true, maxBitrate: self.graph.maxBitrate, capped: false),
-                  mySession == self.session
+            let quality = self.maxBitrateOverride
+            guard let prepared = try? await self.prepare(seed, sourceId: nil, at: start, tracks: nil, allowDirectPlay: true, maxBitrate: quality ?? self.graph.maxBitrate, capped: quality != nil)
             else { return }
+            guard mySession == self.session else {
+                self.letGo(prepared.stream)
+                return
+            }
             let asset = AVURLAsset(url: prepared.stream.url)
             _ = try? await asset.load(.isPlayable, .duration)
             if prepared.stream.isHLS { await Self.warm(prepared.stream.url) }
-            guard mySession == self.session else { return }
+            guard mySession == self.session, quality == self.maxBitrateOverride else {
+                self.letGo(prepared.stream)
+                return
+            }
             self.preloaded = (next.id, prepared, asset)
         }
     }
@@ -1181,7 +1249,14 @@ final class PlayerModel: NSObject {
     private func discardPreload() {
         preloadTask?.cancel()
         preloadTask = nil
+        if let preloaded { letGo(preloaded.prepared.stream) }
         preloaded = nil
+    }
+
+    /** A stream asked for and never played: the server can stop converting it. */
+    private func letGo(_ stream: ResolvedStream) {
+        guard stream.method == .transcode, let id = stream.playSessionId, let client = graph.auth.client else { return }
+        Task { await client.stopConverting(playSessionId: id) }
     }
 
     /** Ask for an HLS stream's first pieces, so the server starts converting it before it's needed. */
@@ -1239,7 +1314,7 @@ final class PlayerModel: NSObject {
             showControls()
             return
         }
-        if nextEpisode != nil, graph.settings.settings.autoplayNext {
+        if nextEpisode != nil, graph.settings.settings.autoplayNext, !upNextDismissed {
             if !upNextShown { showUpNext() }
         } else {
             showControls()
@@ -1264,8 +1339,10 @@ final class PlayerModel: NSObject {
     }
 
     private func reportStart() {
-        guard offline == nil, let client = graph.auth.client, let report = report(paused: false) else { return }
-        Task { await client.reportStart(report) }
+        if offline == nil, let client = graph.auth.client, let report = report(paused: false) {
+            Task { await client.reportStart(report) }
+        }
+        // Every ten seconds, for a download too: its place is kept on the phone.
         reportTask?.cancel()
         reportTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -1277,7 +1354,8 @@ final class PlayerModel: NSObject {
     }
 
     private func reportProgress(event: String) {
-        guard let item else { return }
+        guard let item, started, phase != .ended else { return }
+        stopTold = false
         let ticks = Ticks.from(clock.position)
         lastReportedTicks = ticks
         notePosition(item, ticks: ticks)
@@ -1291,7 +1369,17 @@ final class PlayerModel: NSObject {
     }
 
     private func reportStopped() {
-        guard let item else { return }
+        guard let item, !stopTold else { return }
+        stopTold = true
+        guard started else {
+            // It never played: the server only ends the session, and what it
+            // knew about this title stays as it was.
+            if offline == nil, stream?.playSessionId != nil, let client = graph.auth.client, var report = report(position: startPosition, paused: true) {
+                report.failed = true
+                lastReport = Task { _ = await client.reportStopped(report) }
+            }
+            return
+        }
         let position = phase == .ended ? clock.duration : clock.position
         let ticks = Ticks.from(position)
         notePosition(item, ticks: ticks)
@@ -1304,7 +1392,7 @@ final class PlayerModel: NSObject {
         let duration = clock.duration
         let stopped = Date()
         let downloads = graph.downloads
-        Task {
+        lastReport = Task {
             // The connection was lost: the server is told once it's back.
             if await !client.reportStopped(report) {
                 downloads.noteUnreported(item.id, profileId: profile, ticks: ticks, duration: duration, at: stopped)
@@ -1369,7 +1457,7 @@ final class PlayerModel: NSObject {
     }
 
     private func tick(_ seconds: Double) {
-        guard item != nil, seconds.isFinite, clock.scrubbing == nil else { return }
+        guard item != nil, started, seconds.isFinite, clock.scrubbing == nil else { return }
         if abs(clock.position - seconds) > 0.05 { clock.position = seconds }
         if let range = player.currentItem?.loadedTimeRanges.last?.timeRangeValue {
             clock.buffered = range.end.seconds
@@ -1401,7 +1489,10 @@ final class PlayerModel: NSObject {
 
     private func enteredBackground() {
         guard item != nil else { return }
-        if pipActive { return }
+        if pipActive {
+            reportProgress(event: "TimeUpdate")
+            return
+        }
         // In a watch party the sound goes on, so this phone stays in step.
         if (graph.settings.settings.backgroundAudio || inGroup) && isPlaying {
             // Keep the sound going with the picture detached.
@@ -1558,17 +1649,26 @@ final class PlayerModel: NSObject {
         let fps = max(5, min(30, settings.gifFrameRate))
         let width = settings.gifWidth
         recordingGIF = true
+        gifRun += 1
+        let mine = gifRun
+        let mySession = session
         Haptics.tap()
-        gifTask = Task {
+        Task {
             var frames: [CGImage] = []
             let limit = fps * 10
-            while recordingGIF && frames.count < limit && !Task.isCancelled {
+            while recordingGIF && mine == gifRun && mySession == session && frames.count < limit {
                 if isPlaying, let frame = currentFrame(maxWidth: width) { frames.append(frame) }
                 try? await Task.sleep(nanoseconds: UInt64(1_000_000_000 / fps))
             }
-            recordingGIF = false
-            guard frames.count > 2, let data = PhotoSaver.gif(frames, fps: fps) else {
-                graph.messages.show("Too short to save: let it play while recording.")
+            if mine == gifRun { recordingGIF = false }
+            guard frames.count > 2 else {
+                if mySession == session { graph.messages.show("Too short to save: let it play while recording.") }
+                return
+            }
+            // Hundreds of pictures: put together apart from the interface.
+            let pictures = frames
+            guard let data = await Task.detached(priority: .userInitiated, operation: { PhotoSaver.gif(pictures, fps: fps) }).value else {
+                graph.messages.error("Couldn't make the GIF.")
                 return
             }
             if await PhotoSaver.save(data, type: .gif) {

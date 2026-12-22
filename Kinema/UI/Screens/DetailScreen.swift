@@ -18,6 +18,9 @@ struct DetailScreen: View {
     @State private var item: Item
     @State private var loaded = false
     @State private var failed: String?
+    @State private var episodesFailed: String?
+    /** The season [episodes] belongs to. */
+    @State private var episodesOf: String?
     @State private var seasons: [Item] = []
     @State private var seasonId: String?
     @State private var episodes: [Item] = []
@@ -45,6 +48,7 @@ struct DetailScreen: View {
                     titleBlock(current)
                     actions(current)
                     about(current)
+                    if let failed { retry(failed) }
                     if current.kind == .series || current.kind == .season { episodesSection }
                     if current.kind == .episode { seasonShelf(current) }
                     if current.kind == .boxSet { collectionGrid }
@@ -76,6 +80,14 @@ struct DetailScreen: View {
         }
         .kinemaScreen(backdrop: current.backdropImage ?? current.posterImage)
         .task(id: "\(seed.id)-\(graph.library.version)") { await load() }
+    }
+
+    private func retry(_ message: String) -> some View {
+        EmptyState(icon: "wifi.exclamationmark", title: "Couldn't load everything", message: message) {
+            Pill("Try again", icon: "arrow.clockwise", accent: true) { Task { await load() } }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 12)
     }
 
     // ------------------------------------------------------------ the top --
@@ -139,7 +151,7 @@ struct DetailScreen: View {
             parts.append(Format.runtime(item.runtime))
         }
         if let score = Format.rating(item.communityRating) { parts.append("★ \(score)") }
-        if let critics = item.criticRating, critics > 0 { parts.append("🍅 \(Int(critics))%") }
+        if let critics = item.criticRating, critics > 0 { parts.append("🍅 \(Whole.int(critics))%") }
         return parts.joined(separator: "  ·  ")
     }
 
@@ -430,7 +442,7 @@ struct DetailScreen: View {
     private var episodesSection: some View {
         let graph = AppGraph.shared
         let c = theme.colors
-        if !seasons.isEmpty || !episodes.isEmpty {
+        if !seasons.isEmpty || !episodes.isEmpty || episodesFailed != nil {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(seasons.count > 1 ? "Seasons" : "Episodes")
@@ -491,7 +503,9 @@ struct DetailScreen: View {
                     }
                     .padding(.top, 4)
                 }
-                if episodesLoading && episodes.isEmpty {
+                if episodes.isEmpty, let episodesFailed {
+                    retry(episodesFailed)
+                } else if episodesLoading && episodes.isEmpty {
                     LoadingView()
                 } else {
                     LazyVStack(spacing: 4) {
@@ -665,41 +679,53 @@ struct DetailScreen: View {
             item = full
             failed = nil
         } catch {
-            if !loaded { failed = JellyfinError.from(error).localizedDescription }
+            // A page that has loaded once keeps what it shows; the first time, say so.
+            let failure = JellyfinError.from(error)
+            if !loaded, failure != .cancelled { failed = failure.localizedDescription }
+            return
         }
         loaded = true
         let current = item
-        async let similarLoad = (try? await client.similar(current.id, limit: 16)) ?? []
-        async let extrasLoad: [Item] = (current.specialFeatureCount ?? 0) > 0 ? ((try? await client.specialFeatures(current.id)) ?? []) : []
+        async let similarLoad = try? await client.similar(current.id, limit: 16)
+        async let extrasLoad: [Item]? = (current.specialFeatureCount ?? 0) > 0 ? (try? await client.specialFeatures(current.id)) : []
         switch current.kind {
         case .series:
-            async let seasonsLoad = (try? await client.seasons(seriesId: current.id)) ?? []
-            async let nextLoad = try? await client.nextUp(seriesId: current.id, limit: 1).first
-            let (loadedSeasons, next) = await (seasonsLoad, nextLoad)
-            seasons = loadedSeasons
-            nextUp = next
-            if seasonId == nil || !loadedSeasons.contains(where: { $0.id == seasonId }) {
-                seasonId = next?.seasonId ?? loadedSeasons.first { !AppGraph.shared.library.isPlayed($0) && ($0.indexNumber ?? 1) > 0 }?.id ?? loadedSeasons.first?.id
+            async let seasonsLoad = client.seasons(seriesId: current.id)
+            async let nextLoad = try? await client.nextUp(seriesId: current.id, limit: 1)
+            if let next = await nextLoad { nextUp = next.first }
+            do {
+                let found = try await seasonsLoad
+                seasons = found
+                if seasonId == nil || !found.contains(where: { $0.id == seasonId }) {
+                    seasonId = nextUp?.seasonId ?? found.first { !AppGraph.shared.library.isPlayed($0) && ($0.indexNumber ?? 1) > 0 }?.id ?? found.first?.id
+                }
+                await loadEpisodes()
+            } catch {
+                noteEpisodes(error)
             }
-            await loadEpisodes()
         case .season:
             seasonId = current.id
             await loadEpisodes()
         case .episode:
             if let seriesId = current.seriesId {
-                episodes = (try? await client.episodes(seriesId: seriesId, seasonId: current.seasonId)) ?? []
+                if let found = try? await client.episodes(seriesId: seriesId, seasonId: current.seasonId) { episodes = found }
             }
         case .boxSet:
             var query = ItemQuery(parentId: current.id)
             query.recursive = false
             query.sortBy = ["ProductionYear", "PremiereDate", "SortName"]
             query.limit = 300
-            children = (try? await client.items(query).items) ?? []
+            do {
+                children = try await client.items(query).items
+            } catch {
+                let failure = JellyfinError.from(error)
+                if children.isEmpty, failure != .cancelled { failed = failure.localizedDescription }
+            }
         default:
             break
         }
-        similar = await similarLoad
-        extras = await extrasLoad
+        if let found = await similarLoad { similar = found }
+        if let found = await extrasLoad { extras = found }
         #if DEBUG
         ScreenshotDriver.noteLoaded(current.kind == .series ? "series" : current.kind == .episode ? "episode" : "movie")
         #endif
@@ -710,11 +736,24 @@ struct DetailScreen: View {
         let seriesId = item.kind == .season ? (item.seriesId ?? item.parentId ?? "") : item.id
         let wanted = seasonId
         episodesLoading = true
-        let loaded = (try? await client.episodes(seriesId: seriesId, seasonId: wanted)) ?? []
-        if wanted == seasonId {
-            episodes = loaded
-            episodesLoading = false
+        episodesFailed = nil
+        do {
+            let found = try await client.episodes(seriesId: seriesId, seasonId: wanted)
+            guard wanted == seasonId else { return }
+            episodes = found
+            episodesOf = wanted
+        } catch {
+            guard wanted == seasonId else { return }
+            // Another season's list would be wrong here; this season's older one is fine.
+            if episodesOf != wanted { episodes = [] }
+            noteEpisodes(error)
         }
+        episodesLoading = false
+    }
+
+    private func noteEpisodes(_ error: Error) {
+        let failure = JellyfinError.from(error)
+        if episodes.isEmpty, failure != .cancelled { episodesFailed = failure.localizedDescription }
     }
 }
 
@@ -731,6 +770,7 @@ private struct DetailHeader: View {
             ZStack(alignment: .bottom) {
                 ArtworkImage(image: image, width: 1280, label: item.name)
                     .frame(width: proxy.size.width, height: height + pull)
+                    .hidesSpoilers(of: item, image: image, radius: 30)
                     .clipped()
                 LinearGradient(
                     stops: [
@@ -751,7 +791,11 @@ private struct DetailHeader: View {
     }
 
     private var image: ImageRef? {
-        if item.kind == .episode { return item.image(.primary) ?? item.backdropImage }
+        if item.kind == .episode {
+            // Hide spoilers: the show's picture rather than one from an episode not seen yet.
+            let secret = theme.settings.hideSpoilers && !AppGraph.shared.library.isPlayed(item)
+            return secret ? item.backdropImage ?? item.posterImage : item.image(.primary) ?? item.backdropImage
+        }
         return item.backdropImage ?? item.image(.primary)
     }
 
@@ -779,8 +823,7 @@ struct EpisodeRow: View {
             HStack(alignment: .top, spacing: 12) {
                 ArtworkImage(image: episode.image(.primary) ?? episode.landscapeImage, width: 360, label: episode.name, icon: "tv")
                     .frame(width: 148, height: 84)
-                    // Hide spoilers: no pictures from episodes not seen yet.
-                    .blur(radius: spoiler ? 14 : 0)
+                    .hidesSpoilers(of: episode, image: episode.image(.primary) ?? episode.landscapeImage)
                     .overlay {
                         Image(systemName: "play.fill")
                             .font(.system(size: 14, weight: .bold))
