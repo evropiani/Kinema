@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import Foundation
 import SwiftUI
 
@@ -199,6 +200,10 @@ enum ScreenshotDriver {
             actions.selectTab(.downloads)
             note = await checkDownloads(graph)
             return nil
+        case "downloads-real":
+            actions.selectTab(.downloads)
+            note = await checkRealDownload(graph)
+            return nil
         case "player-portrait":
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -372,6 +377,80 @@ enum ScreenshotDriver {
         graph.actions.removeDownloads([episodes[1].id])
         expect(graph.ui.path(for: .downloads).isEmpty && downloads.records.isEmpty, "an empty show stays open")
         return problems.isEmpty ? "check passed" : "check failed: " + problems.joined(separator: "; ")
+    }
+
+    /**
+     * A film really downloaded: it comes down whole, once more while the copy
+     * there stays, cancelled and started again, and is gone once it's deleted.
+     */
+    private static func checkRealDownload(_ graph: AppGraph) async -> String {
+        guard let client = graph.auth.client else { return "check failed: not signed in" }
+        let downloads = graph.downloads
+        var query = ItemQuery(includeTypes: ["Movie"])
+        query.limit = 40
+        // The smallest film that's downloaded as it is.
+        var film: Item?
+        var size = Int64.max
+        for one in (try? await client.items(query).items) ?? [] {
+            guard let full = try? await client.item(one.id), let source = full.primarySource, StreamResolver.offlinePlayable(source),
+                  let bytes = source.size, bytes > 0, bytes < size else { continue }
+            film = full
+            size = bytes
+        }
+        guard let film else { return "check failed: no film to download" }
+        var problems: [String] = []
+        func expect(_ fine: Bool, _ problem: String) {
+            if !fine { problems.append(problem) }
+        }
+        func ended() async -> DownloadRecord? {
+            for _ in 0..<240 {
+                if let record = downloads.record(film.id), record.isDone || record.state == .failed { return record }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            return downloads.record(film.id)
+        }
+        func videos() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: DownloadManager.folder.path)) ?? [])
+                .filter { $0.hasPrefix(film.id) && !$0.hasSuffix(".jpg") && !$0.hasSuffix(".srt") }
+        }
+        func check(_ step: String) async -> URL? {
+            guard let record = await ended(), record.isDone, let url = downloads.fileURL(for: record) else {
+                let record = downloads.record(film.id)
+                problems.append("\(step): \(record?.state.rawValue ?? "no download") at \(Int((record?.progress ?? 0) * 100))% \(record?.error ?? "")")
+                return nil
+            }
+            expect(record.bytes == size, "\(step): \(record.bytes) of \(size) bytes")
+            expect((try? await AVURLAsset(url: url).load(.isPlayable)) == true, "\(step): it doesn't play")
+            expect(record.replaces == nil && videos() == [url.lastPathComponent], "\(step): files \(videos())")
+            return url
+        }
+        downloads.remove(film.id)
+        downloads.download([film], quality: .original)
+        let first = await check("first")
+        if let first {
+            // Again: the copy there stays until the new one has arrived.
+            downloads.download([film], quality: .original, replacing: true)
+            expect(FileManager.default.fileExists(atPath: first.path), "again: the old copy went at once")
+            let second = await check("again")
+            expect(second != nil && second != first, "again: the same file")
+            // And once more, but cancelled: the copy there comes back.
+            downloads.download([film], quality: .original, replacing: true)
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if downloads.record(film.id)?.isDone == false { downloads.remove(film.id) }
+            expect(await check("cancelled") == second, "cancelled: not the copy that was there")
+        }
+        // Cancelled and started again right away: one download, one file.
+        downloads.remove(film.id)
+        expect(videos().isEmpty, "deleted: files \(videos())")
+        downloads.download([film], quality: .original)
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        downloads.remove(film.id)
+        downloads.download([film], quality: .original)
+        _ = await check("started again")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        _ = await check("a moment later")
+        let what = "\(film.name), \(size / 1_000_000) MB"
+        return problems.isEmpty ? "check passed: \(what)" : "check failed (\(what)): " + problems.joined(separator: "; ")
     }
 
     /** Where the player starts, in seconds: KINEMA_START, or five minutes in. */

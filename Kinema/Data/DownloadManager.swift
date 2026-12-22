@@ -70,7 +70,12 @@ final class DownloadManager: NSObject {
     func start() {
         guard !started else { return }
         started = true
+        #if DEBUG && targetEnvironment(simulator)
+        // The simulator has no service for downloads in the background: CI's check uses an ordinary session.
+        let fileConfig = URLSessionConfiguration.default
+        #else
         let fileConfig = URLSessionConfiguration.background(withIdentifier: "app.kinema.ios.downloads")
+        #endif
         fileConfig.sessionSendsLaunchEvents = true
         fileConfig.isDiscretionary = false
         fileConfig.allowsCellularAccess = true

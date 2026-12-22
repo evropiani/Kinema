@@ -15,6 +15,10 @@ on:
         description: "Only take simulator screenshots (to the ci-screenshots branch), no release"
         type: boolean
         default: false
+      screens:
+        description: "On a branch: only these screens in the simulator, separated by spaces (all when empty)"
+        type: string
+        default: ""
 
 # Only reading, unless a job below says otherwise.
 permissions:
@@ -118,6 +122,7 @@ jobs:
           KINEMA_ONLY: "Caminandes: Gran Dillama|Caminandes: Llamigos|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           KINEMA_FEATURE: Gran Dillama
           KINEMA_START: "50"
+          SCREENS: ${{ inputs.screens }}
         run: |
           set -x
           mkdir -p shots
@@ -147,7 +152,7 @@ jobs:
             xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kinema.app
             for screen in "$@"; do
               # Home is the first screen that signs in, so it gets longer.
-              if [ "$screen" = "home" ] || [ "$screen" = "downloads-check" ]; then wait=120; else wait=60; fi
+              case "$screen" in home | downloads-check) wait=120 ;; downloads-real) wait=300 ;; *) wait=60 ;; esac
               xcrun simctl terminate "$UDID" app.kinema.ios || true
               DATA=$(xcrun simctl get_app_container "$UDID" app.kinema.ios data 2>/dev/null || true)
               [ -n "$DATA" ] && rm -f "$DATA/Documents/kinema-ready-$screen"
@@ -163,7 +168,8 @@ jobs:
             xcrun simctl spawn "$UDID" log show --last 20m --style compact --predicate 'process == "Kinema"' > "shots/${prefix}log.txt" 2>&1 || true
             xcrun simctl shutdown "$UDID" || true
           }
-          shoot 26 "" welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check watch party party-panel whatsnew
+          shoot 26 "" ${SCREENS:-welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check downloads-real watch party party-panel whatsnew}
+          if [ -n "$SCREENS" ]; then cat shots/*.txt | head -60; exit 0; fi
           shoot 18 "ios18-" home lens library movie downloads-library downloads-season-select
           LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused downloads-library
 
