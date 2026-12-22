@@ -81,7 +81,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         env:
-          KINEMA_ONLY: "Caminandes: Gran Dillama|Caminandes: Llama Drama|Night of the Living Dead|The Great Train Robbery|The Great St. Louis Bank Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Coffee Run|Agent 327|Sita Sings the Blues|Plan 9 from Outer Space|His Girl Friday|Charade"
+          KINEMA_ONLY: "Caminandes: Gran Dillama|Caminandes: Llamigos|Night of the Living Dead|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           KINEMA_FEATURE: Gran Dillama
           KINEMA_START: "50"
         run: |
