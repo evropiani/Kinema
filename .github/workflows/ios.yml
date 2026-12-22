@@ -75,36 +75,20 @@ jobs:
 
       # The screenshots show only free films: public domain, or Creative
       # Commons without "non-commercial" (KINEMA_ONLY, title starts; see
-      # docs/screenshots/CREDITS.md). inventory.txt lists everything the demo
-      # server has, to check the list against.
+      # docs/screenshots/CREDITS.md).
       - name: Screenshots in the simulator
         if: github.ref != 'refs/heads/main' || inputs.screenshots
         continue-on-error: true
         timeout-minutes: 30
         env:
           KINEMA_ONLY: "Caminandes|Night of the Living Dead|The Great Train Robbery|The Great St. Louis Bank Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Coffee Run|Agent 327|Sita Sings the Blues|Plan 9 from Outer Space|His Girl Friday|Charade"
-          KINEMA_FEATURE: Llamigos
-          KINEMA_START: "40"
+          KINEMA_FEATURE: Gran Dillama
+          KINEMA_START: "50"
         run: |
           set -x
           mkdir -p shots
           xcrun simctl list runtimes > shots/runtimes.txt || true
           curl -sS -m 20 "https://demo.jellyfin.org/stable/System/Info/Public" > shots/ping.txt 2>&1 || true
-          AUTH='MediaBrowser Client="Kinema CI", Device="CI", DeviceId="kinema-ci-inventory", Version="1"'
-          curl -sS -m 30 -X POST "https://demo.jellyfin.org/stable/Users/AuthenticateByName" \
-            -H "Content-Type: application/json" -H "X-Emby-Authorization: $AUTH" \
-            -d '{"Username":"demo","Pw":""}' > shots/auth.json || true
-          python3 - "$AUTH" > shots/inventory.txt 2>&1 <<'PY' || true
-          import json, sys, urllib.request
-          auth = json.load(open("shots/auth.json"))
-          token, user = auth["AccessToken"], auth["User"]["Id"]
-          url = ("https://demo.jellyfin.org/stable/Items?userId=" + user + "&recursive=true"
-                 "&includeItemTypes=Movie,Series,BoxSet&fields=ProductionYear,Studios,ProviderIds&sortBy=SortName")
-          req = urllib.request.Request(url, headers={"X-Emby-Authorization": sys.argv[1] + ', Token="' + token + '"'})
-          for item in json.load(urllib.request.urlopen(req, timeout=30))["Items"]:
-              print(item["Type"], "|", item["Name"], "|", item.get("ProductionYear"), "|", item.get("ProviderIds", {}).get("Tmdb") or item.get("ProviderIds", {}).get("Imdb"))
-          PY
-          rm -f shots/auth.json
           # An iPhone Pro on the newest runtime whose name contains $1.
           pick() {
             xcrun simctl list devices available -j | python3 -c "
