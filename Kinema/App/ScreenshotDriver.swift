@@ -88,8 +88,15 @@ enum ScreenshotDriver {
             query.sortBy = ["DateCreated"]
             query.descending = true
             if backdrop { query.imageTypes = ["Backdrop"] }
-            query.limit = 5
-            return try? await client.items(query).items.first
+            // With only free films allowed (KINEMA_ONLY), look further down the
+            // list, and KINEMA_FEATURE picks the one to show.
+            query.limit = ScreenshotContent.titles == nil ? 5 : 200
+            let items = (try? await client.items(query).items) ?? []
+            if let feature = env["KINEMA_FEATURE"]?.lowercased(), !feature.isEmpty,
+               let pick = items.first(where: { $0.name.lowercased().contains(feature) }) {
+                return pick
+            }
+            return items.first
         }
         switch screen {
         case "home", "lens":
@@ -169,7 +176,7 @@ enum ScreenshotDriver {
         case "downloads-paused":
             // Two downloads paused and one going, for the pause buttons.
             var query = ItemQuery(includeTypes: ["Movie"])
-            query.limit = 3
+            query.limit = ScreenshotContent.titles == nil ? 3 : 200
             let movies = (try? await client?.items(query).items) ?? []
             graph.downloads.pretendDownloaded(Array(movies.prefix(1)), state: .downloading, progress: 0.42)
             graph.downloads.pretendDownloaded(Array(movies.dropFirst().prefix(2)), state: .paused, progress: 0.17)
@@ -179,7 +186,7 @@ enum ScreenshotDriver {
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             if let movie = await first(["Movie"], backdrop: true) {
-                graph.player.open(movie, startTicks: Ticks.from(300), mediaSourceId: nil)
+                graph.player.open(movie, startTicks: Ticks.from(startSeconds), mediaSourceId: nil)
             }
             Task { @MainActor in
                 await waitFor("player", seconds: 40)
@@ -200,7 +207,7 @@ enum ScreenshotDriver {
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             if let movie = await first(["Movie"], backdrop: true) {
-                await graph.syncPlay.create(startingWith: movie, startTicks: Ticks.from(300))
+                await graph.syncPlay.create(startingWith: movie, startTicks: Ticks.from(startSeconds))
             }
             Task { @MainActor in
                 await waitFor("player", seconds: 40)
@@ -215,7 +222,7 @@ enum ScreenshotDriver {
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             if let movie = await first(["Movie"], backdrop: true) {
-                graph.player.open(movie, startTicks: Ticks.from(300), mediaSourceId: nil)
+                graph.player.open(movie, startTicks: Ticks.from(startSeconds), mediaSourceId: nil)
             }
             if screen == "player-controls" {
                 Task { @MainActor in
@@ -231,6 +238,9 @@ enum ScreenshotDriver {
             return "home"
         }
     }
+
+    /** Where the player starts, in seconds: KINEMA_START, or five minutes in. */
+    private static var startSeconds: Double { Double(env["KINEMA_START"] ?? "") ?? 300 }
 
     /** More to say about the screen, written with its mark. */
     private static var note: String?

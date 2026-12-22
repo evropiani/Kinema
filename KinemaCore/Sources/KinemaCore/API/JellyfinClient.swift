@@ -244,7 +244,7 @@ final class JellyfinClient: @unchecked Sendable {
 
     func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
         let data = try await data("GET", path, query: query, timeout: timeout)
-        return try Self.decode(type, data)
+        return ScreenshotContent.filter(try Self.decode(type, data))
     }
 
     func post<T: Decodable, B: Encodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = [], body: B) async throws -> T {
