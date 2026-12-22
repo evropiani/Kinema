@@ -400,6 +400,22 @@ final class JellyfinClient: @unchecked Sendable {
         try await get(QueryResult<Item>.self, "/Items", query: query.queryItems(userId: userId))
     }
 
+    /** How far this user watched each of [ids], by id; ones not on the server any more are missing. */
+    func userData(_ ids: [String]) async throws -> [String: UserData] {
+        var found: [String: UserData] = [:]
+        // In parts, as the ids go in the address.
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            var query = ItemQuery()
+            query.ids = Array(ids[start..<min(start + 50, ids.count)])
+            query.fields = []
+            query.enableImageTypes = []
+            query.imageTypeLimit = nil
+            query.totalCount = false
+            for item in try await items(query).items { found[item.id] = item.userData }
+        }
+        return found
+    }
+
     func item(_ id: String) async throws -> Item {
         try await get(Item.self, "/Items/\(id)", query: user)
     }
@@ -567,8 +583,9 @@ final class JellyfinClient: @unchecked Sendable {
         _ = try? await data("POST", "/Sessions/Playing/Progress", body: try? JSONEncoder().encode(report), timeout: 10)
     }
 
-    func reportStopped(_ report: PlaybackReport) async {
-        _ = try? await data("POST", "/Sessions/Playing/Stopped", body: try? JSONEncoder().encode(report), timeout: 10)
+    /** Whether the server got it: without a connection, where it stopped has to be told later. */
+    func reportStopped(_ report: PlaybackReport) async -> Bool {
+        (try? await data("POST", "/Sessions/Playing/Stopped", body: try? JSONEncoder().encode(report), timeout: 10)) != nil
     }
 
     /** The intro, credits and recap of an episode (Jellyfin 10.10 and later; empty on older servers). */

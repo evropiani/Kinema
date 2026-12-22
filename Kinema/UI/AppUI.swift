@@ -46,6 +46,7 @@ enum Route: Hashable {
     case genre(name: String, parentId: String?, types: [String])
     case shelf(ShelfKind)
     case downloadedSeries(seriesId: String, name: String)
+    case downloadedSeason(seriesId: String, seasonId: String, name: String)
     case settings(SettingsPage)
 }
 
@@ -154,6 +155,9 @@ final class AppUI {
         UserDefaults.standard.set(appVersion, forKey: Self.whatsNewKey)
         whatsNew = false
     }
+
+    /** What the Downloads tab shows: everything, or only what's watched or not; until Kinema is closed. */
+    var downloadFilter: DownloadFilter = .all
 
     /** The pages open on top of the current tab's start page. */
     var path: [Route] {
@@ -348,6 +352,24 @@ final class AppActions {
         }
         ui.downloadReplaces = replacing
         ui.downloadPrompt = items
+    }
+
+    /** Delete downloads, and leave the page of a show or season with nothing left in it. */
+    func removeDownloads(_ ids: [String]) {
+        graph.downloads.remove(ids)
+        let episodes = graph.downloads.finished(.all).filter { $0.item.kind == .episode }
+        let path = ui.path(for: .downloads)
+        let kept = path.prefix { route in
+            switch route {
+            case .downloadedSeries(let show, _):
+                return episodes.contains { DownloadShelf.showId($0) == show }
+            case .downloadedSeason(let show, let season, _):
+                return episodes.contains { DownloadShelf.showId($0) == show && DownloadShelf.seasonId($0) == season }
+            default:
+                return true
+            }
+        }
+        if kept.count < path.count { ui.setPath(Array(kept), for: .downloads) }
     }
 
     /**

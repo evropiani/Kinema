@@ -64,9 +64,13 @@ struct DownloadRecord: Codable, Hashable, Identifiable {
      */
     var audioIndex: Int?
 
-    /** Watched offline and not yet told to the server. */
+    /** Watched (or marked) here, ahead of what the server last said in [item]. */
     var localPositionTicks: Int64?
     var localPlayed: Bool?
+    /** When, and whether by hand (Mark as Watched / Unwatched). */
+    var localWatchedAt: Date?
+    var localMarked: Bool?
+    /** The server hasn't been told yet. */
     var pendingSync = false
 
     init(id: String, profileId: String, item: Item, mediaSourceId: String?, kind: DownloadKind, quality: DownloadQuality) {
@@ -81,6 +85,37 @@ struct DownloadRecord: Codable, Hashable, Identifiable {
     }
 
     var isDone: Bool { state == .done }
+
+    /** Watched to the end, or marked so: here, else as the server last said. */
+    var isWatched: Bool { localPlayed ?? item.isPlayed }
+
+    /** What the server still has to be told, if anything. */
+    var watchedNote: WatchedNote? {
+        guard pendingSync else { return nil }
+        return WatchedNote(
+            id: id, profileId: profileId, positionTicks: localPositionTicks ?? 0,
+            played: localPlayed ?? false, marked: localMarked ?? false, at: localWatchedAt
+        )
+    }
+
+    /** Watched here just now, or marked by hand; the server is told at the next chance. */
+    mutating func watched(ticks: Int64, played: Bool, marked: Bool = false, at: Date = Date()) {
+        localPositionTicks = played ? 0 : ticks
+        localPlayed = played
+        localWatchedAt = at
+        localMarked = marked ? true : nil
+        pendingSync = true
+    }
+
+    /** The server and the phone agree: [data] is how it stands. */
+    mutating func settled(_ data: UserData) {
+        item.userData = data
+        localPositionTicks = nil
+        localPlayed = nil
+        localWatchedAt = nil
+        localMarked = nil
+        pendingSync = false
+    }
 
     /** Where to start: what was watched here, else what the server last said. */
     var resumeTicks: Int64 {

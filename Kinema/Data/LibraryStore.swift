@@ -97,6 +97,18 @@ final class LibraryStore {
         if played { playedOverrides[id] = true } else if ticks > 0 { playedOverrides[id] = false }
     }
 
+    /** Marked as watched or not in Downloads, which tells the server itself. */
+    func noteMarked(_ id: String, played: Bool) {
+        playedOverrides[id] = played
+        positionOverrides[id] = 0
+    }
+
+    /** The server has something newer (watched on another device): back to what it says. */
+    func forget(_ id: String) {
+        playedOverrides[id] = nil
+        positionOverrides[id] = nil
+    }
+
     /** Watched or not, at once, and on the server; back if the server says no. */
     func setPlayed(_ item: Item, _ played: Bool) async -> String? {
         let before = playedOverrides[item.id]

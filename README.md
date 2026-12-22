@@ -64,11 +64,15 @@ The films in the screenshots are public domain or Creative Commons
 - **Downloads** for watching offline, as the original file or a smaller
   copy made by the server, with their subtitles (also ones found online
   later) and artwork, several at a time, paused and resumed one by one or
-  all together, with a floating progress strip. A show's unwatched episodes download
+  all together, with a floating progress strip. Shows are folders with their
+  seasons inside, and everything shows whether it's watched or how much is
+  left. Sort by newest, name or size, show only what's unwatched, select
+  several films, shows, seasons or episodes to delete or mark as watched, or
+  clear everything watched in one go. A show's unwatched episodes download
   in one go, Kinema can keep the next episodes of the shows you're watching
   downloaded by itself, and an icon by each title says whether it's
-  downloaded, whole or in part. What you watch offline is sent to the server once you're
-  back online.
+  downloaded, whole or in part. What you watch or start offline is sent to
+  the server as soon as it can be reached.
 - **Watch together** with Jellyfin's SyncPlay: start a watch party from
   Home, a title's menu or the player, and everyone in it (in Kinema, the
   Jellyfin web app or Jellyfin's Android apps) plays, pauses, seeks and

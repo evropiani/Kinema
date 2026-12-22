@@ -28,6 +28,9 @@ enum ScreenshotDriver {
         ProcessInfo.processInfo.environment["KINEMA_SCREEN"] == "lens" ? 120 : nil
     }
 
+    /** For the "-select" screenshots: the Downloads pages open with a few picked. */
+    static var selects: Bool { screen?.hasSuffix("-select") == true }
+
     private static var loaded: Set<String> = []
 
     /** A screen has its content. */
@@ -182,6 +185,20 @@ enum ScreenshotDriver {
             graph.downloads.pretendDownloaded(Array(movies.dropFirst().prefix(2)), state: .paused, progress: 0.17)
             actions.selectTab(.downloads)
             return nil
+        case "downloads-library", "downloads-select", "downloads-show", "downloads-season", "downloads-season-select":
+            let show = await pretendLibrary(graph)
+            actions.selectTab(.downloads)
+            guard screen.hasPrefix("downloads-s"), screen != "downloads-select" else { return nil }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            actions.navigate(.downloadedSeries(seriesId: show, name: "Caminandes"))
+            guard screen.hasPrefix("downloads-season") else { return nil }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            actions.navigate(.downloadedSeason(seriesId: show, seasonId: "1", name: "Season 1"))
+            return nil
+        case "downloads-check":
+            actions.selectTab(.downloads)
+            note = await checkDownloads(graph)
+            return nil
         case "player-portrait":
             actions.selectTab(.home)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -237,6 +254,124 @@ enum ScreenshotDriver {
             actions.selectTab(.home)
             return "home"
         }
+    }
+
+    /**
+     * Films and a made-up show in two seasons on the phone, some watched and
+     * one started: the Caminandes films (Creative Commons) stand in for its
+     * episodes, as the demo server has no free show. The show's id.
+     */
+    private static func pretendLibrary(_ graph: AppGraph) async -> String {
+        var query = ItemQuery(includeTypes: ["Movie"])
+        query.limit = 200
+        query.sortBy = ["PremiereDate"]
+        let movies = (try? await graph.auth.client?.items(query).items) ?? []
+        for (index, movie) in movies.enumerated() {
+            var film = movie
+            film.userData = UserData(played: index == 0)
+            if index == 1 { film.userData?.playbackPositionTicks = (film.runTimeTicks ?? 0) * 2 / 5 }
+            graph.downloads.pretendDownloaded([film], bytes: 412_000_000 + Int64(index) * 87_000_000)
+        }
+        let shorts = movies.filter { $0.name.hasPrefix("Caminandes") }
+        guard let first = shorts.first else { return "" }
+        for index in 0..<7 {
+            let short = shorts[index % shorts.count]
+            var episode = short
+            episode.id = "caminandes-\(index)"
+            episode.type = "Episode"
+            episode.name = short.name.replacingOccurrences(of: "Caminandes: ", with: "")
+            episode.imageTags = nil
+            episode.backdropImageTags = nil
+            episode.parentBackdropItemId = short.id
+            episode.parentBackdropImageTags = short.backdropImageTags
+            episode.seriesId = first.id
+            episode.seriesName = "Caminandes"
+            episode.seriesPrimaryImageTag = first.imageTags?["Primary"]
+            episode.parentIndexNumber = index < 4 ? 1 : 2
+            episode.indexNumber = index < 4 ? index + 1 : index - 3
+            episode.userData = UserData(played: index < 2)
+            if index == 2 { episode.userData?.playbackPositionTicks = (episode.runTimeTicks ?? 0) / 4 }
+            graph.downloads.pretendDownloaded([episode], bytes: 230_000_000 + Int64(index) * 51_000_000)
+        }
+        return first.id
+    }
+
+    /**
+     * Not a picture but a check on the real thing: mark a download as
+     * watched, watch some of it, and delete it, and see that the server and
+     * the phone agree after each step; then that an emptied folder closes.
+     */
+    private static func checkDownloads(_ graph: AppGraph) async -> String {
+        guard let client = graph.auth.client else { return "check failed: not signed in" }
+        let downloads = graph.downloads
+        var query = ItemQuery(includeTypes: ["Movie"])
+        query.limit = 200
+        guard var film = (try? await client.items(query).items)?.first(where: { $0.name.hasPrefix("Caminandes") }) else {
+            return "check failed: no film"
+        }
+        let id = film.id
+        var problems: [String] = []
+        func expect(_ fine: Bool, _ problem: String) {
+            if !fine { problems.append(problem) }
+        }
+        func until(_ seconds: Int, _ done: () async -> Bool) async -> Bool {
+            for _ in 0..<(seconds * 2) {
+                if await done() { return true }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            return false
+        }
+        func server() async -> UserData? { (try? await client.userData([id]))?[id] }
+        func isWatched() -> Bool? { downloads.record(id).map { downloads.isWatched($0) } }
+        func told() -> Bool { downloads.record(id)?.pendingSync == false }
+        // The demo account is shared: start from "not watched", there and here.
+        _ = try? await client.setPlayed(id, false)
+        film.userData = UserData()
+        downloads.placeForCheck(film)
+
+        downloads.setWatched([id], true)
+        expect(isWatched() == true, "marked: not shown as watched")
+        expect(await until(10, told), "marked: still waiting to be sent")
+        expect(await server()?.played == true, "marked: the server doesn't have it")
+        // Taken back on another device.
+        _ = try? await client.setPlayed(id, false)
+        await downloads.refreshWatched()
+        expect(isWatched() == false, "not brought up to date from the server")
+        // Half of it watched.
+        let half = (film.runTimeTicks ?? 0) / 2
+        downloads.noteWatched(film, ticks: half, duration: film.runtime)
+        expect(await until(10, told), "started: still waiting to be sent")
+        let answer = await server()
+        expect(answer?.played == false && abs((answer?.playbackPositionTicks ?? 0) - half) < 10_000_000,
+               "started: the server says \(answer?.playbackPositionTicks ?? -1) of \(half), played \(answer?.played ?? false)")
+        // Opened again for a moment: it keeps its place.
+        downloads.noteWatched(film, ticks: 0, duration: film.runtime)
+        expect(downloads.record(id).map { abs(downloads.startedTicks($0) - half) < 10_000_000 } == true, "lost its place")
+        // Watched to the end, and deleted before the server knew.
+        downloads.noteWatched(film, ticks: (film.runTimeTicks ?? 0) / 100 * 97, duration: film.runtime, stopped: false)
+        expect(isWatched() == true && downloads.deletableWatched.map(\.id) == [id], "watched to the end: not shown as watched")
+        graph.actions.removeDownloads([id])
+        expect(downloads.record(id) == nil, "not deleted")
+        expect(await until(10, { await server()?.played == true }), "deleted before it was synced: the server doesn't have it")
+        _ = try? await client.setPlayed(id, false)
+
+        // A show with one episode in each of two seasons: a folder closes once it's empty.
+        var episodes: [Item] = []
+        for season in 1...2 {
+            var episode = Item(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), name: "Episode", type: "Episode")
+            episode.seriesId = "check"
+            episode.parentIndexNumber = season
+            episode.indexNumber = 1
+            episodes.append(episode)
+            downloads.placeForCheck(episode)
+        }
+        graph.actions.navigate(.downloadedSeries(seriesId: "check", name: "Check"))
+        graph.actions.navigate(.downloadedSeason(seriesId: "check", seasonId: "1", name: "Season 1"))
+        graph.actions.removeDownloads([episodes[0].id])
+        expect(graph.ui.path(for: .downloads).count == 1, "an empty season stays open")
+        graph.actions.removeDownloads([episodes[1].id])
+        expect(graph.ui.path(for: .downloads).isEmpty && downloads.records.isEmpty, "an empty show stays open")
+        return problems.isEmpty ? "check passed" : "check failed: " + problems.joined(separator: "; ")
     }
 
     /** Where the player starts, in seconds: KINEMA_START, or five minutes in. */

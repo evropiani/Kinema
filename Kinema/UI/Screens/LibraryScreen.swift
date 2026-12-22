@@ -309,7 +309,7 @@ struct LibraryGrid: View {
                     }
                 }
             } label: {
-                chip(icon: "arrow.up.arrow.down", text: sort.label, on: false)
+                Chip(icon: "arrow.up.arrow.down", text: sort.label, on: false)
             }
             Menu {
                 Picker("Show", selection: $filter) {
@@ -347,7 +347,7 @@ struct LibraryGrid: View {
                     } label: { Label("Clear filters", systemImage: "xmark.circle") }
                 }
             } label: {
-                chip(icon: "line.3.horizontal.decrease", text: filterLabel, on: filter != .all || !genres.isEmpty || !years.isEmpty)
+                Chip(icon: "line.3.horizontal.decrease", text: filterLabel, on: filter != .all || !genres.isEmpty || !years.isEmpty)
             }
         }
         .padding(.horizontal, 16)
@@ -361,19 +361,6 @@ struct LibraryGrid: View {
         if !genres.isEmpty { parts.append(genres.count == 1 ? genres.first! : "\(genres.count) genres") }
         if !years.isEmpty { parts.append(years.count == 1 ? String(years.first!) : "\(years.count) years") }
         return parts.isEmpty ? "Filter" : parts.joined(separator: " · ")
-    }
-
-    private func chip(icon: String, text: String, on: Bool) -> some View {
-        let c = theme.colors
-        return HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-            Text(text).font(KFont.labelLarge).lineLimit(1)
-        }
-        // Kultr's chips: orange when set, sand with an orange label otherwise.
-        .foregroundStyle(on ? c.onAccent : c.accent)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Capsule().fill(on ? c.accent : c.sand))
     }
 
     private func pick(_ option: LibrarySort) {

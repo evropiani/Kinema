@@ -108,6 +108,26 @@ struct Pill: View {
     }
 }
 
+/** The label of a page's menus and small buttons, as Kultr's chips: orange when set, sand with an orange label otherwise. */
+struct Chip: View {
+    @Environment(\.kinema) private var theme
+    var icon: String?
+    let text: String
+    var on = false
+
+    var body: some View {
+        let c = theme.colors
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
+            Text(text).font(KFont.labelLarge).lineLimit(1)
+        }
+        .foregroundStyle(on ? c.onAccent : c.accent)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Capsule().fill(on ? c.accent : c.sand))
+    }
+}
+
 /** A small chip used for years, genres, formats. */
 struct Tag: View {
     @Environment(\.kinema) private var theme

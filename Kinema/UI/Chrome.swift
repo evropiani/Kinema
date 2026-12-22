@@ -161,6 +161,7 @@ private struct SystemTabs: View {
 /** Before iOS 26: every tab's stack kept alive, with Kinema's own glass bar floating over them. */
 private struct FloatingTabs: View {
     @State private var keyboardOpen = false
+    @State private var barHeight: CGFloat = 64
 
     var body: some View {
         let ui = AppGraph.shared.ui
@@ -176,8 +177,12 @@ private struct FloatingTabs: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // While typing in search, the bar stays and rides up above the keyboard;
             // any other keyboard gets the screen to itself.
-            if !keyboardOpen || ui.tab == .search { FloatingChrome(typing: keyboardOpen) }
+            if !keyboardOpen || ui.tab == .search {
+                FloatingChrome(typing: keyboardOpen)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
         }
+        .environment(\.floatingBarHeight, barHeight)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardOpen = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardOpen = false }
     }
@@ -467,9 +472,35 @@ private struct TabStack: View {
         let ui = AppGraph.shared.ui
         NavigationStack(path: Binding(get: { ui.path(for: tab) }, set: { ui.setPath($0, for: tab) })) {
             TabRoot(tab: tab)
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                .modifier(AboveFloatingBar())
+                .navigationDestination(for: Route.self) { RouteView(route: $0).modifier(AboveFloatingBar()) }
         }
         .modifier(FloatingDownloads())
+    }
+}
+
+private struct FloatingBarHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private extension EnvironmentValues {
+    /** How high Kinema's own tab bar is, before iOS 26; 0 with the system's. */
+    var floatingBarHeight: CGFloat {
+        get { self[FloatingBarHeightKey.self] }
+        set { self[FloatingBarHeightKey.self] = newValue }
+    }
+}
+
+/**
+ * Room for Kinema's own tab bar at the bottom of a page, so its last rows
+ * and whatever floats there end up above it: the bar's place around a
+ * navigation stack doesn't reach the pages inside it.
+ */
+private struct AboveFloatingBar: ViewModifier {
+    @Environment(\.floatingBarHeight) private var height
+
+    func body(content: Content) -> some View {
+        content.safeAreaPadding(.bottom, height)
     }
 }
 
@@ -516,7 +547,8 @@ struct RouteView: View {
         case .library(let view): LibraryGridScreen(view: view)
         case .genre(let name, let parentId, let types): GenreScreen(name: name, parentId: parentId, types: types)
         case .shelf(let kind): ShelfScreen(kind: kind)
-        case .downloadedSeries(let id, let name): DownloadedSeriesScreen(seriesId: id, name: name)
+        case .downloadedSeries(let id, let name): DownloadedShowScreen(seriesId: id, name: name)
+        case .downloadedSeason(let show, let season, let name): DownloadedSeasonScreen(seriesId: show, seasonId: season, name: name)
         case .settings(let page): SettingsPageView(page: page)
         }
     }

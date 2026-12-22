@@ -36,6 +36,10 @@ final class DownloadManager: NSObject {
     @ObservationIgnored private var started = false
 
     private static let indexName = "downloads.json"
+    private static let notesName = "watched.json"
+
+    /** Watched, and not told to the server yet, for what has no download (any more). */
+    @ObservationIgnored private var notes: [WatchedNote] = []
 
     init(graph: AppGraph) {
         self.graph = graph
@@ -65,6 +69,7 @@ final class DownloadManager: NSObject {
         hlsConfig.sessionSendsLaunchEvents = true
         hlsSession = AVAssetDownloadURLSession(configuration: hlsConfig, assetDownloadDelegate: self, delegateQueue: .main)
         loadIndex()
+        loadNotes()
         reload()
         reattach()
         graph.network.observe { [weak self] in self?.connectionChanged() }
@@ -81,6 +86,21 @@ final class DownloadManager: NSObject {
         all = (try? decoder.decode([DownloadRecord].self, from: data)) ?? []
     }
 
+    private var notesURL: URL { Self.folder.appendingPathComponent(Self.notesName) }
+
+    private func loadNotes() {
+        guard let data = try? Data(contentsOf: notesURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        notes = (try? decoder.decode([WatchedNote].self, from: data)) ?? []
+    }
+
+    private func saveNotes() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(notes) { try? data.write(to: notesURL, options: .atomic) }
+    }
+
     private func save() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -95,15 +115,30 @@ final class DownloadManager: NSObject {
 
     #if DEBUG
     /** For CI's screenshots only: show [items] as downloaded (or in [state]), in memory (no files, nothing saved). */
-    func pretendDownloaded(_ items: [Item], state: DownloadState = .done, progress: Double = 1) {
+    func pretendDownloaded(_ items: [Item], state: DownloadState = .done, progress: Double = 1, bytes: Int64 = 0) {
         guard let profile = graph.auth.activeId else { return }
         for item in items where !records.contains(where: { $0.id == item.id }) {
             var record = DownloadRecord(id: item.id, profileId: profile, item: item, mediaSourceId: nil, kind: .original, quality: .original)
             record.state = state
             record.progress = progress
-            record.bytes = state == .done ? 0 : Int64(progress * 900_000_000)
+            record.bytes = state == .done ? bytes : Int64(progress * 900_000_000)
             records.append(record)
         }
+    }
+
+    /**
+     * For CI's check only: [item] as downloaded, kept like a real download but
+     * with an empty file (its simulator can't download in the background).
+     */
+    func placeForCheck(_ item: Item) {
+        guard let profile = graph.auth.activeId else { return }
+        var record = DownloadRecord(id: item.id, profileId: profile, item: item, mediaSourceId: nil, kind: .original, quality: .original)
+        record.state = .done
+        record.file = "\(item.id).mp4"
+        try? Data([0]).write(to: Self.folder.appendingPathComponent("\(item.id).mp4"))
+        all.append(record)
+        save()
+        reload()
     }
     #endif
 
@@ -124,6 +159,19 @@ final class DownloadManager: NSObject {
 
     var active: [DownloadRecord] { records.filter { !$0.isDone } }
 
+    /** What's on the phone, or the watched or unwatched part of it. */
+    func finished(_ filter: DownloadFilter) -> [DownloadRecord] {
+        records.filter { $0.isDone && filter.allows(watched: isWatched($0)) }
+    }
+
+    /** The ones of [records] that Delete Watched lets go of: not what's playing right now. */
+    func deletableWatched(in records: [DownloadRecord]) -> [DownloadRecord] {
+        let playing = graph.player.item?.id
+        return records.filter { $0.isDone && $0.id != playing && isWatched($0) }
+    }
+
+    var deletableWatched: [DownloadRecord] { deletableWatched(in: records) }
+
     /**
      * How much of [item] is on this phone. A film or an episode is whole or
      * not; a show or a season is whole when every episode not watched yet is
@@ -137,7 +185,7 @@ final class DownloadManager: NSObject {
             }
             guard !episodes.isEmpty else { return .none }
             let unwatched = item.unplayedCount ?? 0
-            let downloadedUnwatched = episodes.filter { !graph.library.isPlayed($0.item) }.count
+            let downloadedUnwatched = episodes.filter { !isWatched($0) }.count
             return unwatched > 0 && downloadedUnwatched >= unwatched ? .full : .partial
         default:
             return record(item.id)?.isDone == true ? .full : .none
@@ -425,11 +473,24 @@ final class DownloadManager: NSObject {
         }
     }
 
-    func remove(_ id: String) {
-        guard let record = all.first(where: { $0.id == id && $0.profileId == graph.auth.activeId }) ?? all.first(where: { $0.id == id }) else { return }
-        cancelTasks(of: id)
-        deleteFiles(record)
-        all.removeAll { $0.id == id && $0.profileId == record.profileId }
+    func remove(_ id: String) { remove([id]) }
+
+    /** Delete [ids] in one go (or cancel the ones still coming down). */
+    func remove(_ ids: [String]) {
+        var gone: [DownloadRecord] = []
+        for id in Set(ids) {
+            guard let index = all.firstIndex(where: { $0.id == id && $0.profileId == graph.auth.activeId }) ?? all.firstIndex(where: { $0.id == id }) else { continue }
+            gone.append(all.remove(at: index))
+        }
+        guard !gone.isEmpty else { return }
+        cancelTasks(of: Set(gone.map(\.id)))
+        for record in gone { deleteFiles(record) }
+        // What was watched still reaches the server, without the download.
+        let untold = gone.compactMap(\.watchedNote)
+        if !untold.isEmpty {
+            for note in untold { remember(note) }
+            syncWatched()
+        }
         save()
         reload()
         pump()
@@ -479,16 +540,19 @@ final class DownloadManager: NSObject {
         }
     }
 
-    private func cancelTasks(of id: String) {
-        liveTasks.remove(id)
+    private func cancelTasks(of id: String) { cancelTasks(of: [id]) }
+
+    private func cancelTasks(of ids: Set<String>) {
+        liveTasks.subtract(ids)
         forEachTask { tasks in
-            for (task, taskId, _) in tasks where taskId == id { task.cancel() }
+            for (task, taskId, _) in tasks where ids.contains(taskId) { task.cancel() }
         }
     }
 
     private func connectionChanged() {
         applyTaskStates()
         pump()
+        syncWatched()
         Task { await keepNextEpisodes() }
     }
 
@@ -560,9 +624,7 @@ final class DownloadManager: NSObject {
         pump()
     }
 
-    func removeAll() {
-        for record in records { remove(record.id) }
-    }
+    func removeAll() { remove(records.map(\.id)) }
 
     private func deleteFiles(_ record: DownloadRecord) {
         let fm = FileManager.default
@@ -578,6 +640,10 @@ final class DownloadManager: NSObject {
         all.removeAll { $0.profileId == profileId }
         save()
         reload()
+        if notes.contains(where: { $0.profileId == profileId }) {
+            notes.removeAll { $0.profileId == profileId }
+            saveNotes()
+        }
     }
 
     // --------------------------------------------------- subtitles added later --
@@ -623,40 +689,188 @@ final class DownloadManager: NSObject {
         return (updated, added.count)
     }
 
-    // ------------------------------------------------------ watched offline --
+    // ------------------------------------------------------------- watched --
 
-    /** Remember how far a download was watched, for the server later. */
-    func noteWatched(_ id: String, ticks: Int64, duration: Double) {
-        let played = duration > 0 && Ticks.seconds(ticks) / duration > 0.9
-        update(id) {
-            $0.localPositionTicks = played ? 0 : ticks
-            $0.localPlayed = played
-            $0.pendingSync = true
+    /** Watched: as just seen or marked here, else as the server last said. */
+    func isWatched(_ record: DownloadRecord) -> Bool {
+        if record.pendingSync { return record.isWatched }
+        return graph.library.playedOverrides[record.id] ?? record.isWatched
+    }
+
+    /** Where to carry on with a download that was started and not finished (ticks), or 0. */
+    func startedTicks(_ record: DownloadRecord) -> Int64 {
+        if isWatched(record) { return 0 }
+        if !record.pendingSync, let ticks = graph.library.positionOverrides[record.id] { return ticks }
+        return record.resumeTicks
+    }
+
+    /** Mark downloads as watched or not, with or without a connection. */
+    func setWatched(_ ids: [String], _ watched: Bool) {
+        let wanted = Set(ids)
+        let now = Date()
+        for index in all.indices where all[index].profileId == graph.auth.activeId && wanted.contains(all[index].id) {
+            guard isWatched(all[index]) != watched || startedTicks(all[index]) > 0 else { continue }
+            all[index].watched(ticks: 0, played: watched, marked: true, at: now)
+            graph.library.noteMarked(all[index].id, played: watched)
         }
+        save()
+        reload()
         syncWatched()
     }
 
-    /** Send what was watched offline to the server, once it can be reached. */
-    func syncWatched() {
-        guard let client = graph.auth.client, graph.network.online else { return }
-        let pending = records.filter(\.pendingSync)
-        guard !pending.isEmpty else { return }
-        Task {
-            for record in pending {
-                let update = UserDataUpdate(
-                    playbackPositionTicks: record.localPlayed == true ? 0 : record.localPositionTicks,
-                    played: record.localPlayed,
-                    isFavorite: nil,
-                    lastPlayedDate: ISO8601DateFormatter().string(from: Date())
-                )
-                do {
-                    try await client.updateUserData(record.id, update)
-                    self.update(record.id) { $0.pendingSync = false }
-                } catch {
-                    return
+    /**
+     * Remember how far a download was watched. While it plays that's only
+     * kept on the phone; when it's paused or [stopped], the server is told.
+     */
+    func noteWatched(_ item: Item, ticks: Int64, duration: Double, stopped: Bool = true) {
+        guard duration > 0 else { return }
+        let watched = WatchedNote.isWatched(ticks: ticks, duration: duration)
+        if let record = record(item.id) {
+            // A look at the start doesn't undo "watched", or lose the place.
+            if watched != nil || (!isWatched(record) && ticks >= startedTicks(record)) {
+                update(item.id) { $0.watched(ticks: ticks, played: watched ?? false) }
+            }
+        } else if let watched, stopped, let profile = graph.auth.activeId {
+            // Deleted while it played.
+            remember(WatchedNote(id: item.id, profileId: profile, positionTicks: ticks, played: watched, at: Date()))
+        }
+        if stopped { syncWatched() }
+    }
+
+    /** A stream stopped and the server couldn't be told: keep it for later. */
+    func noteUnreported(_ id: String, profileId: String, ticks: Int64, duration: Double, at: Date) {
+        guard let watched = WatchedNote.isWatched(ticks: ticks, duration: duration) else { return }
+        remember(WatchedNote(id: id, profileId: profileId, positionTicks: ticks, played: watched, at: at))
+        retryLater()
+    }
+
+    private func remember(_ note: WatchedNote) {
+        notes.removeAll { $0.id == note.id && $0.profileId == note.profileId }
+        notes.append(note)
+        saveNotes()
+    }
+
+    @ObservationIgnored private var syncing: Task<Void, Never>?
+    @ObservationIgnored private var syncAgain = false
+    @ObservationIgnored private var lastFetch: Date?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var retryDelay: Double = 30
+
+    /**
+     * Bring the phone and the server together: send what was watched or
+     * marked here, then fetch what was watched elsewhere. Runs whenever
+     * there's a chance: the app opens, a connection comes back, something is
+     * paused, stopped or marked, and when Downloads is opened.
+     */
+    func syncWatched(force: Bool = false) {
+        guard graph.auth.client != nil, graph.network.online else { return }
+        guard syncing == nil else {
+            syncAgain = true
+            return
+        }
+        syncing = Task {
+            await exchangeWatched(force: force)
+            syncing = nil
+            if syncAgain {
+                syncAgain = false
+                syncWatched()
+            }
+        }
+    }
+
+    /** The same, waiting for it (pulling the Downloads page down). */
+    func refreshWatched() async {
+        syncWatched(force: true)
+        await syncing?.value
+    }
+
+    private func exchangeWatched(force: Bool) async {
+        guard let client = graph.auth.client, let profile = graph.auth.activeId else { return }
+        // Oldest first, so the last word on something is the newest.
+        let waiting = (all.filter { $0.profileId == profile }.compactMap(\.watchedNote) + notes.filter { $0.profileId == profile })
+            .sorted { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }
+        if !waiting.isEmpty {
+            guard await send(waiting, client) else {
+                retryLater()
+                return
+            }
+            retryDelay = 30
+            graph.library.invalidate()
+        }
+        // Not on every turn of a tab: once in a while is enough.
+        if !force, waiting.isEmpty, let lastFetch, Date().timeIntervalSince(lastFetch) < 15 { return }
+        let ids = all.filter { $0.profileId == profile && $0.isDone }.map(\.id)
+        guard !ids.isEmpty, let server = try? await client.userData(ids) else { return }
+        lastFetch = Date()
+        var changed = false
+        for index in all.indices where all[index].profileId == profile && !all[index].pendingSync {
+            guard let data = server[all[index].id], data != all[index].item.userData || all[index].localPlayed != nil else { continue }
+            all[index].settled(data)
+            // Newer than what this session knew.
+            graph.library.forget(all[index].id)
+            changed = true
+        }
+        if changed {
+            save()
+            reload()
+        }
+    }
+
+    /** Tell the server; false when it can't be reached and the rest has to wait. */
+    private func send(_ waiting: [WatchedNote], _ client: JellyfinClient) async -> Bool {
+        // What it has now: something watched on another device since stays.
+        guard let server = try? await client.userData(waiting.map(\.id)) else { return false }
+        var allSent = true
+        for note in waiting {
+            let before = server[note.id]
+            if let before, note.isOutdated(by: before) {
+                settle(note, before)
+                graph.library.forget(note.id)
+                continue
+            }
+            do {
+                if note.marked {
+                    settle(note, try await client.setPlayed(note.id, note.played))
+                } else {
+                    try await client.updateUserData(note.id, note.update)
+                    settle(note, note.applied(to: before))
+                }
+            } catch {
+                switch JellyfinError.from(error) {
+                case .notFound:
+                    // Not on the server any more: nothing left to tell.
+                    settle(note, note.applied(to: before))
+                case .network, .cancelled, .unauthorized:
+                    return false
+                default:
+                    allSent = false
                 }
             }
-            graph.library.invalidate()
+        }
+        return allSent
+    }
+
+    /** [note] is dealt with, unless something newer was watched in the meantime. */
+    private func settle(_ note: WatchedNote, _ data: UserData) {
+        if notes.contains(note) {
+            notes.removeAll { $0 == note }
+            saveNotes()
+        }
+        guard let index = all.firstIndex(where: { $0.id == note.id && $0.profileId == note.profileId }), all[index].watchedNote == note else { return }
+        all[index].settled(data)
+        save()
+        reload()
+    }
+
+    /** The server couldn't be reached though there's a connection (away from home, say): ask again in a while. */
+    private func retryLater() {
+        retryTask?.cancel()
+        let delay = retryDelay
+        retryDelay = min(600, retryDelay * 2)
+        retryTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            syncWatched()
         }
     }
 

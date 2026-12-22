@@ -114,7 +114,7 @@ jobs:
             xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kinema.app
             for screen in "$@"; do
               # Home is the first screen that signs in, so it gets longer.
-              if [ "$screen" = "home" ]; then wait=120; else wait=60; fi
+              if [ "$screen" = "home" ] || [ "$screen" = "downloads-check" ]; then wait=120; else wait=60; fi
               xcrun simctl terminate "$UDID" app.kinema.ios || true
               DATA=$(xcrun simctl get_app_container "$UDID" app.kinema.ios data 2>/dev/null || true)
               [ -n "$DATA" ] && rm -f "$DATA/Documents/kinema-ready-$screen"
@@ -130,9 +130,9 @@ jobs:
             xcrun simctl spawn "$UDID" log show --last 20m --style compact --predicate 'process == "Kinema"' > "shots/${prefix}log.txt" 2>&1 || true
             xcrun simctl shutdown "$UDID" || true
           }
-          shoot 26 "" welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused watch party party-panel whatsnew
-          shoot 18 "ios18-" home lens library movie
-          LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused
+          shoot 26 "" welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check watch party party-panel whatsnew
+          shoot 18 "ios18-" home lens library movie downloads-library downloads-season-select
+          LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused downloads-library
 
       - name: Publish screenshots
         if: always() && (github.ref != 'refs/heads/main' || inputs.screenshots)

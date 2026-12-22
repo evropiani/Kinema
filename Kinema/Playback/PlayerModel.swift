@@ -1281,7 +1281,12 @@ final class PlayerModel: NSObject {
         let ticks = Ticks.from(clock.position)
         lastReportedTicks = ticks
         notePosition(item, ticks: ticks)
-        guard offline == nil, let client = graph.auth.client, let report = report(event: event) else { return }
+        if offline != nil {
+            // Kept as it plays, so nothing is lost if iOS closes Kinema.
+            graph.downloads.noteWatched(item, ticks: ticks, duration: clock.duration, stopped: event == "Pause")
+            return
+        }
+        guard let client = graph.auth.client, let report = report(event: event) else { return }
         Task { await client.reportProgress(report) }
     }
 
@@ -1291,12 +1296,20 @@ final class PlayerModel: NSObject {
         let ticks = Ticks.from(position)
         notePosition(item, ticks: ticks)
         if offline != nil {
-            graph.downloads.noteWatched(item.id, ticks: ticks, duration: clock.duration)
+            graph.downloads.noteWatched(item, ticks: ticks, duration: clock.duration)
             return
         }
-        guard let client = graph.auth.client, var report = report(position: position, paused: true) else { return }
+        guard let client = graph.auth.client, let profile = graph.auth.activeId, var report = report(position: position, paused: true) else { return }
         report.failed = nil
-        Task { await client.reportStopped(report) }
+        let duration = clock.duration
+        let stopped = Date()
+        let downloads = graph.downloads
+        Task {
+            // The connection was lost: the server is told once it's back.
+            if await !client.reportStopped(report) {
+                downloads.noteUnreported(item.id, profileId: profile, ticks: ticks, duration: duration, at: stopped)
+            }
+        }
     }
 
     /** What the pages should show for [item] until they reload. */

@@ -14,6 +14,33 @@ struct WhatsNewItem: Identifiable {
  */
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.0": [
+            WhatsNewItem(
+                icon: "checkmark.circle.fill",
+                title: "See what you've watched",
+                text: "Downloads show a tick once you've watched them, and how much is left of the ones you started. Swipe one to the right to mark it as watched, also without a connection."
+            ),
+            WhatsNewItem(
+                icon: "folder.fill",
+                title: "Seasons in folders",
+                text: "A show in Downloads opens to its seasons, and a season to its episodes."
+            ),
+            WhatsNewItem(
+                icon: "checklist",
+                title: "Delete many at once",
+                text: "Tap Select and pick films, shows, seasons or episodes, then delete them together or mark them as watched. Delete Watched, at the bottom of Downloads and under Filter, clears everything you've seen."
+            ),
+            WhatsNewItem(
+                icon: "arrow.up.arrow.down",
+                title: "Sort and filter",
+                text: "Order your downloads by newest, name or size, and show only what's unwatched or watched."
+            ),
+            WhatsNewItem(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Always in step",
+                text: "What you watch or start without a connection reaches your server as soon as it can be reached, even if you've deleted the download by then. What you watch on other devices shows up in Downloads, too."
+            ),
+        ],
         "1.7.0": [
             WhatsNewItem(
                 icon: "person.2.fill",

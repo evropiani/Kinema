@@ -312,6 +312,8 @@ struct Settings: Codable, Hashable {
     var keepNextEpisodes = 0
     /** Delete the episodes downloaded that way once they're watched. */
     var removeWatchedDownloads = true
+    /** The order of the Downloads tab. */
+    var downloadSort: DownloadSort = .newest
     var concurrentDownloads = 2
     var showDownloadIndicator = true
     var pauseDownloadsWhilePlaying = false
@@ -333,7 +335,7 @@ struct Settings: Codable, Hashable {
         case autoPiP, backgroundAudio, aspect, showRemaining, audioLanguage, subtitleMode, subtitleLanguage, showSkipButtons, showEpisodeButtons
         case subtitleSize, subtitleColor, subtitleOutline, subtitleBackground, subtitleBold, subtitleFont, subtitleMargin, subtitleBrightness
         case secondaryPosition, secondaryScale
-        case downloadQuality, downloadOnCellular, downloadSubtitles, saveNewSubtitles, downloadAudioLanguage, keepNextEpisodes, removeWatchedDownloads, hasSeenWelcome
+        case downloadQuality, downloadOnCellular, downloadSubtitles, saveNewSubtitles, downloadAudioLanguage, keepNextEpisodes, removeWatchedDownloads, downloadSort, hasSeenWelcome
     }
 
     init(from decoder: Decoder) throws {
@@ -425,6 +427,7 @@ struct Settings: Codable, Hashable {
         downloadAudioLanguage = c.lenient(String.self, .downloadAudioLanguage) ?? d.downloadAudioLanguage
         removeWatchedDownloads = c.lenient(Bool.self, .removeWatchedDownloads) ?? d.removeWatchedDownloads
         downloadSubtitles = c.lenient(Bool.self, .downloadSubtitles) ?? d.downloadSubtitles
+        downloadSort = c.lenient(DownloadSort.self, .downloadSort) ?? d.downloadSort
         hasSeenWelcome = c.lenient(Bool.self, .hasSeenWelcome) ?? d.hasSeenWelcome
     }
 
