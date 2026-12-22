@@ -11,10 +11,13 @@ features you'd expect from the best paid video players, for free.
 <p>
   <img src="docs/screenshots/1-home.jpg" alt="Home" width="19%">
   <img src="docs/screenshots/2-movie.jpg" alt="A film's page" width="19%">
-  <img src="docs/screenshots/3-series.jpg" alt="A show's page" width="19%">
+  <img src="docs/screenshots/3-downloads.jpg" alt="Downloads" width="19%">
   <img src="docs/screenshots/4-library.jpg" alt="Library" width="19%">
 </p>
 <img src="docs/screenshots/5-player.jpg" alt="The player" width="78%">
+
+The films in the screenshots are public domain or Creative Commons
+([credits](docs/screenshots/CREDITS.md)).
 
 ## Features
 
