@@ -75,13 +75,14 @@ jobs:
 
       # The screenshots show only free films: public domain, or Creative
       # Commons without "non-commercial" (KINEMA_ONLY, title starts; see
-      # docs/screenshots/CREDITS.md).
+      # docs/screenshots/CREDITS.md). Night of the Living Dead is public domain
+      # too, but its poster shows a nude figure, so it stays out.
       - name: Screenshots in the simulator
         if: github.ref != 'refs/heads/main' || inputs.screenshots
         continue-on-error: true
         timeout-minutes: 30
         env:
-          KINEMA_ONLY: "Caminandes: Gran Dillama|Caminandes: Llamigos|Night of the Living Dead|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
+          KINEMA_ONLY: "Caminandes: Gran Dillama|Caminandes: Llamigos|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           KINEMA_FEATURE: Gran Dillama
           KINEMA_START: "50"
         run: |
