@@ -358,6 +358,8 @@ enum ScreenshotDriver {
         // The demo account is shared: start from "not watched", there and here.
         _ = try? await client.setPlayed(id, false)
         film.userData = UserData()
+        // Left by another check.
+        downloads.removeAll()
         downloads.placeForCheck(film)
 
         downloads.setWatched([id], true)
