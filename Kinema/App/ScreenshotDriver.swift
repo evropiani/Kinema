@@ -39,6 +39,9 @@ enum ScreenshotDriver {
         loaded.insert(name)
     }
 
+    /** What a detail page has, for "pages-check". */
+    static var detail: String?
+
     static func noteServerShown() {
         loaded.insert("server")
     }
@@ -199,6 +202,29 @@ enum ScreenshotDriver {
         case "downloads-check":
             actions.selectTab(.downloads)
             note = await checkDownloads(graph)
+            return nil
+        case "pages-check":
+            // A show's and an episode's page. Their pictures aren't free, so
+            // only what they hold is noted, and the picture shows Settings.
+            var report: [String] = []
+            actions.selectTab(.home)
+            if let series = await first(["Series"]) {
+                actions.open(series)
+                await waitFor("series", seconds: 40)
+                report.append("series: \(detail ?? "not loaded")")
+                detail = nil
+                if let episode = try? await client?.episodes(seriesId: series.id, limit: 2).last {
+                    actions.open(episode)
+                    await waitFor("episode", seconds: 40)
+                    report.append("episode: \(detail ?? "not loaded")")
+                }
+            }
+            actions.selectTab(.settings)
+            note = report.isEmpty ? "no show on the server" : report.joined(separator: "; ")
+            return nil
+        case "player-check":
+            actions.selectTab(.home)
+            note = await checkPlace(graph)
             return nil
         case "downloads-real":
             actions.selectTab(.downloads)
@@ -377,6 +403,40 @@ enum ScreenshotDriver {
         graph.actions.removeDownloads([episodes[1].id])
         expect(graph.ui.path(for: .downloads).isEmpty && downloads.records.isEmpty, "an empty show stays open")
         return problems.isEmpty ? "check passed" : "check failed: " + problems.joined(separator: "; ")
+    }
+
+    /**
+     * The place in a film on the server: kept when the player is closed
+     * before the film has loaded, and moved along once some of it was played.
+     */
+    private static func checkPlace(_ graph: AppGraph) async -> String {
+        guard let client = graph.auth.client else { return "check failed: not signed in" }
+        var query = ItemQuery(includeTypes: ["Movie"])
+        query.limit = 200
+        // Jellyfin keeps no place in films shorter than five minutes.
+        guard let film = (try? await client.items(query).items)?.first(where: { $0.runtime > 600 && $0.isPlayable }) else { return "check failed: no film" }
+        func place() async -> Double { Ticks.seconds((try? await client.userData([film.id]))?[film.id]?.playbackPositionTicks ?? -1) }
+        // The demo account is shared: set it first.
+        let half = (film.runtime / 2).rounded()
+        _ = try? await client.setPlayed(film.id, false)
+        try? await client.updateUserData(film.id, UserDataUpdate(playbackPositionTicks: Ticks.from(half), played: false))
+        var said = ["set \(Int(half)), has \(Int(await place()))"]
+        for wait in [50, 400, 1200] {
+            graph.player.open(film, startTicks: Ticks.from(half), mediaSourceId: nil)
+            try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000)
+            let playing = graph.player.isPlaying && graph.player.clock.position > half
+            graph.player.close()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            said.append("closed after \(wait) ms\(playing ? " (playing)" : ""): \(Int(await place()))")
+        }
+        graph.player.open(film, startTicks: Ticks.from(half), mediaSourceId: nil)
+        for _ in 0..<160 where graph.player.clock.position < half + 6 { try? await Task.sleep(nanoseconds: 250_000_000) }
+        let left = graph.player.clock.position
+        graph.player.close()
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        said.append("left at \(Int(left)): \(Int(await place()))")
+        _ = try? await client.setPlayed(film.id, false)
+        return said.joined(separator: ", ")
     }
 
     /**

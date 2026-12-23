@@ -442,7 +442,7 @@ final class DownloadManager: NSObject {
             // The server's copy can hold one audio track: the language asked for, else the usual one.
             let language = DownloadAudio.wanted(record.audioLanguage, watching: settings.audioLanguage, server: serverLanguage)
             let audio = source.flatMap { StreamResolver.audioIndex($0, language: language) }
-            if original, let source, StreamResolver.offlinePlayable(source), let url = client.downloadURL(itemId: id) {
+            if original, let source, StreamResolver.offlinePlayable(source), let url = originalURL(id, source, client) {
                 update(key) {
                     $0.kind = .original
                     $0.expectedBytes = source.size
@@ -491,6 +491,14 @@ final class DownloadManager: NSObject {
             guard isWanted(key, token) else { return }
             gaveUp(key, JellyfinError.from(error).localizedDescription)
         }
+    }
+
+    private func originalURL(_ id: String, _ source: MediaSource, _ client: JellyfinClient) -> URL? {
+        #if DEBUG && targetEnvironment(simulator)
+        // For CI's check: Jellyfin's demo server lets nobody download, but hands out the same file to play.
+        if !graph.auth.canDownload { return client.directStreamURL(itemId: id, source: source) }
+        #endif
+        return client.downloadURL(itemId: id)
     }
 
     /** The poster, backdrop and text subtitles, saved next to the video. */
@@ -1164,7 +1172,7 @@ final class DownloadManager: NSObject {
         guard let key = current(name), let index = index(key) else { return }
         let http = response as? HTTPURLResponse
         if let status = http?.statusCode, !(200..<300).contains(status) {
-            failed(name, JellyfinError.server(status, nil))
+            failed(name, status == 403 ? JellyfinError.forbidden : .server(status, nil))
             return
         }
         let bytes = Self.size(of: location)

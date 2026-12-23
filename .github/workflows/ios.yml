@@ -152,11 +152,13 @@ jobs:
             xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kinema.app
             for screen in "$@"; do
               # Home is the first screen that signs in, so it gets longer.
-              case "$screen" in home | downloads-check) wait=120 ;; downloads-real) wait=300 ;; *) wait=60 ;; esac
+              case "$screen" in home | downloads-check | player-check | pages-check) wait=150 ;; downloads-real) wait=300 ;; *) wait=60 ;; esac
+              # This one takes no picture of them, so any show will do.
+              if [ "$screen" = "pages-check" ]; then only=""; else only=$KINEMA_ONLY; fi
               xcrun simctl terminate "$UDID" app.kinema.ios || true
               DATA=$(xcrun simctl get_app_container "$UDID" app.kinema.ios data 2>/dev/null || true)
               [ -n "$DATA" ] && rm -f "$DATA/Documents/kinema-ready-$screen"
-              SIMCTL_CHILD_KINEMA_DEMO_SERVER=https://demo.jellyfin.org/stable SIMCTL_CHILD_KINEMA_SCREEN=$screen SIMCTL_CHILD_KINEMA_LOOK=${LOOK:-dark} SIMCTL_CHILD_KINEMA_ONLY="$KINEMA_ONLY" SIMCTL_CHILD_KINEMA_FEATURE="$KINEMA_FEATURE" SIMCTL_CHILD_KINEMA_START="$KINEMA_START" xcrun simctl launch "$UDID" app.kinema.ios
+              SIMCTL_CHILD_KINEMA_DEMO_SERVER=https://demo.jellyfin.org/stable SIMCTL_CHILD_KINEMA_SCREEN=$screen SIMCTL_CHILD_KINEMA_LOOK=${LOOK:-dark} SIMCTL_CHILD_KINEMA_ONLY="$only" SIMCTL_CHILD_KINEMA_FEATURE="$KINEMA_FEATURE" SIMCTL_CHILD_KINEMA_START="$KINEMA_START" xcrun simctl launch "$UDID" app.kinema.ios
               DATA=$(xcrun simctl get_app_container "$UDID" app.kinema.ios data)
               for i in $(seq 1 $wait); do
                 [ -f "$DATA/Documents/kinema-ready-$screen" ] && break
@@ -168,7 +170,7 @@ jobs:
             xcrun simctl spawn "$UDID" log show --last 20m --style compact --predicate 'process == "Kinema"' > "shots/${prefix}log.txt" 2>&1 || true
             xcrun simctl shutdown "$UDID" || true
           }
-          shoot 26 "" ${SCREENS:-welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check downloads-real watch party party-panel whatsnew}
+          shoot 26 "" ${SCREENS:-welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check downloads-real player-check pages-check watch party party-panel whatsnew}
           if [ -n "$SCREENS" ]; then cat shots/*.txt | head -60; exit 0; fi
           shoot 18 "ios18-" home lens library movie downloads-library downloads-season-select
           LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused downloads-library

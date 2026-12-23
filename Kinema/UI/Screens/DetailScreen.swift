@@ -727,6 +727,7 @@ struct DetailScreen: View {
         if let found = await similarLoad { similar = found }
         if let found = await extrasLoad { extras = found }
         #if DEBUG
+        ScreenshotDriver.detail = "\(seasons.count) seasons, \(episodes.count) episodes, next \(nextUp?.episodeLabel ?? "-"), similar \(similar.count), \(failed ?? episodesFailed ?? "no errors")"
         ScreenshotDriver.noteLoaded(current.kind == .series ? "series" : current.kind == .episode ? "episode" : "movie")
         #endif
     }
