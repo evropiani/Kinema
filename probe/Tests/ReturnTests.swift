@@ -21,7 +21,9 @@ final class ReturnTests: XCTestCase {
     }
     /** The tabs are there: the player isn't open. */
     private func browsing() -> Bool {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Library'")).firstMatch.waitForExistence(timeout: 4)
+        // It is in the list behind the player, too, so it has to be one that can be tapped.
+        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Library'")).firstMatch
+        return tab.waitForExistence(timeout: 4) && tab.isHittable
     }
     private func away() { XCUIDevice.shared.press(.home); sleep(4) }
 

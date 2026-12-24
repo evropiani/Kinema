@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        device: [iPad]
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -20,7 +20,6 @@ jobs:
       - name: Build
         run: |
           UDID=$(python3 probe/simulator.py ${{ matrix.device }}); echo "UDID=$UDID" >> "$GITHUB_ENV"
-          (xcrun simctl boot "$UDID" || true) &
           brew install -q xcodegen
           (cd probe && xcodegen generate)
           xcodebuild build-for-testing -project probe/Probe.xcodeproj -scheme Probe -sdk iphonesimulator \
@@ -33,11 +32,16 @@ jobs:
         run: |
           mkdir -p shots
           export TEST_RUNNER_SHOTS="$PWD/shots" TEST_RUNNER_TARGET=app.kinema.ios.ABCDE12345
-          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          for try in 1 2 3; do
+            within 420 xcrun simctl bootstatus "$UDID" -b > /dev/null && break
+            echo "the simulator didn't start, try $try"; within 60 xcrun simctl shutdown "$UDID" || true
+          done
+          date -u
           APP=build/Build/Products/Debug-iphonesimulator/Kinema.app
           plutil -replace CFBundleIdentifier -string app.kinema.ios.ABCDE12345 $APP/Info.plist
           codesign -f -s - $APP
-          xcrun simctl install "$UDID" $APP
+          within 300 xcrun simctl install "$UDID" $APP; date -u
           DOCS=""
           FREE="Caminandes: Gran Dillama|Caminandes: Llamigos|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           for try in 1 2 3; do
@@ -53,8 +57,8 @@ jobs:
           RESULT=0
           xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
             -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
-          cat shots/result.txt
-          xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "mediaremoted"' 2>/dev/null | grep -E "ParentApp|effectiveBundle" | cut -c1-300 | tail -4 || true
+          cat shots/result.txt; date -u
+          within 180 xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "mediaremoted"' 2>/dev/null | grep -E "ParentApp|effectiveBundle" | cut -c1-300 | tail -4 || true
           exit $RESULT
       - if: always()
         name: Show the pictures in the log

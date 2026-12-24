@@ -4,5 +4,7 @@ devices = json.loads(subprocess.run(["xcrun", "simctl", "list", "devices", "avai
 names = sorted((n for n in devices if "iOS" in n), key=lambda n: ("iOS-26" in n, n), reverse=True)
 for runtime in names:
     found = [d for d in devices[runtime] if d["name"].startswith(sys.argv[1]) and "Pro" in d["name"] and "Max" not in d["name"]]
+    # The smallest iPad: the least to draw for an Intel Mac.
+    found.sort(key=lambda d: "mini" not in d["name"])
     if found:
         print(found[0]["udid"]); print(runtime, found[0]["name"], file=sys.stderr); break
