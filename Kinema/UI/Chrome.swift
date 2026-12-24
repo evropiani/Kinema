@@ -109,6 +109,7 @@ struct MainUI: View {
         } message: { _ in
             Text("Streaming uses mobile data, up to \(StreamingQuality.label(theme.settings.maxBitrateCellular)). You can change the limit in Settings → Playback.")
         }
+        // iOS also says "closed" when Kinema closes the page itself because the video floats: that isn't the end of it.
         .fullScreenCover(isPresented: Binding(get: { ui.playerOpen }, set: { if !$0 { graph.player.dismissedByUser() } })) {
             PlayerScreen()
                 .environment(\.kinema, theme)

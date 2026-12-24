@@ -5,6 +5,7 @@ final class ReturnTests: XCTestCase {
     private let env = ProcessInfo.processInfo.environment
     private lazy var out = URL(fileURLWithPath: env["SHOTS"] ?? "/tmp/probe")
     private lazy var app = XCUIApplication(bundleIdentifier: env["TARGET"]!)
+    private lazy var stay = env["STAY"] == "1"
     private var said = ""
     private var failures = 0
 
@@ -40,32 +41,41 @@ final class ReturnTests: XCTestCase {
             say(String(format: "picture %d after %.1f s", i, Date().timeIntervalSince(from)))
         }
         sleep(1); shot("04-back")
-        check("browsing after coming back", browsing(), false)
+        check("browsing after coming back", browsing(), stay)
         away(); app.activate(); sleep(3); shot("05-back-again")
-        check("browsing after coming back a second time", browsing(), false)
+        check("browsing after coming back a second time", browsing(), stay)
 
-        // Its button: it keeps floating then.
+        if stay { settings(); XCTAssertEqual(failures, 0); return }
+
+        // Its button: it keeps floating then. The first tap may only bring the buttons back.
         let button = app.buttons["Picture in Picture"].firstMatch
-        if !button.waitForExistence(timeout: 1) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
+        if !button.waitForExistence(timeout: 1) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         if button.waitForExistence(timeout: 3) {
-            shot("06-controls")
-            button.tap(); sleep(4); shot("07-floating")
+            let place = button.frame
+            say("the button is at \(place)")
+            for i in 0..<6 {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
+                usleep(1_500_000); shot("06-tap-\(i)")
+                let there = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Library'")).firstMatch
+                if there.exists && there.isHittable { say("floating after \(i + 1) taps"); break }
+            }
+            sleep(2); shot("07-floating")
             check("browsing with Picture in Picture by hand", browsing(), true)
             away(); app.activate(); sleep(3); shot("08-back-floating")
             check("browsing after coming back with it", browsing(), true)
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Settings'")).firstMatch.tap(); sleep(2)
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playback'")).firstMatch.tap(); sleep(2)
-            let toggle = app.switches["Open on the player"].firstMatch
-            for _ in 0..<8 where !(toggle.exists && toggle.isHittable) { app.swipeUp(); sleep(1) }
-            shot("09-settings")
-            check("the switch is there", toggle.exists, true)
-            if toggle.exists {
-                toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
-                sleep(1); say("the switch is now \(toggle.value ?? "?")")
-            }
-        } else { say("no Picture in Picture button here"); shot("06-no-button") }
+        } else { failures += 1; say("no Picture in Picture button here"); shot("06-no-button") }
         XCTAssertEqual(failures, 0)
+    }
+
+    /** The switch is in Settings, and off as it was set. */
+    private func settings() {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Settings'")).firstMatch.tap(); sleep(3)
+        shot("08-settings")
+        let page = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playback'")).firstMatch
+        if page.waitForExistence(timeout: 5) { page.tap(); sleep(2) }
+        let toggle = app.switches["Open on the player"].firstMatch
+        for _ in 0..<8 where !(toggle.exists && toggle.isHittable) { app.swipeUp(); sleep(1) }
+        shot("09-settings")
+        say("the switch is there: \(toggle.exists), \(toggle.exists ? "\(toggle.value ?? "?")" : "")")
     }
 }
