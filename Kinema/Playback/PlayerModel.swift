@@ -1496,6 +1496,7 @@ final class PlayerModel: NSObject {
     }
 
     private func enteredBackground() {
+        NSLog("RETURNLOG background: pip \(pipActive) open \(graph.ui.playerOpen) status \(player.timeControlStatus.rawValue)")
         guard item != nil else { return }
         if pipActive {
             reportProgress(event: "TimeUpdate")
@@ -1528,6 +1529,7 @@ final class PlayerModel: NSObject {
      * and so does a video while something else is open on top.
      */
     private func becameActive() {
+        NSLog("RETURNLOG active: coming back \(comingBack) pip \(pipActive) really \(pip?.isPictureInPictureActive ?? false) open \(graph.ui.playerOpen) status \(player.timeControlStatus.rawValue)")
         guard comingBack else { return }
         comingBack = false
         guard graph.settings.settings.playerOnReturn, pipActive, !pipByHand, !graph.ui.playerOpen,
@@ -1773,16 +1775,29 @@ final class PlayerModel: NSObject {
 
 extension PlayerModel: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        NSLog("RETURNLOG pip will start")
         Task { @MainActor in
+            NSLog("RETURNLOG will start: open \(self.graph.ui.playerOpen) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil)")
             self.pipActive = true
             // The rest of the app is usable while the video floats.
-            self.graph.ui.playerOpen = false
+            if ProcessInfo.processInfo.environment["PIP_WHEN"] != "did" { self.graph.ui.playerOpen = false }
             AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
         }
     }
 
-    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        NSLog("RETURNLOG pip did start")
         Task { @MainActor in
+            NSLog("RETURNLOG did start: open \(self.graph.ui.playerOpen) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil)")
+            if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did", self.pipActive { self.graph.ui.playerOpen = false }
+        }
+    }
+    nonisolated func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) { NSLog("RETURNLOG pip will stop") }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        NSLog("RETURNLOG pip did stop")
+        Task { @MainActor in
+            NSLog("RETURNLOG did stop: open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue)")
             self.pipActive = false
             self.pipByHand = false
             if self.restoringFromPiP {
@@ -1795,6 +1810,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        NSLog("RETURNLOG pip restore")
         Task { @MainActor in
             self.restoringFromPiP = true
             self.graph.ui.playerOpen = true
@@ -1805,6 +1821,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        NSLog("RETURNLOG pip failed \(error)")
         Task { @MainActor in
             self.pipActive = false
             self.pipByHand = false
