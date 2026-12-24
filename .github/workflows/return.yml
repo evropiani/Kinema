@@ -46,7 +46,7 @@ jobs:
           DOCS=""
           FREE="Caminandes: Gran Dillama|Caminandes: Llamigos|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           RESULT=0
-          for when in will did; do
+          for when in now; do
             echo "===== PIP_WHEN=$when"
             for try in 1 2 3; do
               [ $try = 1 ] && ONLY="$FREE" || ONLY=""

@@ -86,6 +86,8 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var pipByHand = false
     /** Kinema comes back from the background, and isn't in front yet. */
     @ObservationIgnored private var comingBack = false
+    /** The player's page, which is on its way out when the picture floats. */
+    @ObservationIgnored private weak var leavingPage: UIViewController?
 
     // -------------------------------------------------------------- engine --
     @ObservationIgnored let player = AVPlayer()
@@ -600,6 +602,7 @@ final class PlayerModel: NSObject {
         videoOutput = nil
         maxBitrateOverride = nil
         graph.ui.playerOpen = false
+        surface.leavePark()
         AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
         NowPlaying.clear()
         graph.library.invalidate()
@@ -1496,7 +1499,7 @@ final class PlayerModel: NSObject {
     }
 
     private func enteredBackground() {
-        NSLog("RETURNLOG background: pip \(pipActive) open \(graph.ui.playerOpen) status \(player.timeControlStatus.rawValue)")
+        NSLog("RETURNLOG background: pip \(pipActive) open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil) parked \(self.surface.superview is UIWindow)")
         guard item != nil else { return }
         if pipActive {
             reportProgress(event: "TimeUpdate")
@@ -1529,7 +1532,7 @@ final class PlayerModel: NSObject {
      * and so does a video while something else is open on top.
      */
     private func becameActive() {
-        NSLog("RETURNLOG active: coming back \(comingBack) pip \(pipActive) really \(pip?.isPictureInPictureActive ?? false) open \(graph.ui.playerOpen) status \(player.timeControlStatus.rawValue)")
+        NSLog("RETURNLOG active: coming back \(comingBack) pip \(pipActive) really \(pip?.isPictureInPictureActive ?? false) open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil) parked \(self.surface.superview is UIWindow)")
         guard comingBack else { return }
         comingBack = false
         guard graph.settings.settings.playerOnReturn, pipActive, !pipByHand, !graph.ui.playerOpen,
@@ -1539,13 +1542,20 @@ final class PlayerModel: NSObject {
         let covered = scenes.flatMap(\.windows).contains { window in
             guard let top = window.rootViewController?.presentedViewController else { return false }
             // The player itself, on its way out since the picture floats, doesn't count.
-            return !top.isBeingDismissed && !surface.isDescendant(of: top.view)
+            return !top.isBeingDismissed && top !== leavingPage
         }
         guard !covered else { return }
-        graph.ui.playerOpen = true
         restoringFromPiP = true
-        pip.stopPictureInPicture()
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { graph.ui.playerOpen = true }
+        surface.unpark()
         AppDelegate.lock(playerOrientation)
+        Task {
+            // The page is there first, so the picture has somewhere to go back to.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if pip.isPictureInPictureActive { pip.stopPictureInPicture() }
+        }
     }
 
     // -------------------------------------------------- watching together --
@@ -1776,28 +1786,30 @@ final class PlayerModel: NSObject {
 extension PlayerModel: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
         NSLog("RETURNLOG pip will start")
-        Task { @MainActor in
-            NSLog("RETURNLOG will start: open \(self.graph.ui.playerOpen) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil)")
-            self.pipActive = true
-            // The rest of the app is usable while the video floats.
-            if ProcessInfo.processInfo.environment["PIP_WHEN"] != "did" { self.graph.ui.playerOpen = false }
-            AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
-        }
+        Task { @MainActor in self.pipActive = true }
     }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         NSLog("RETURNLOG pip did start")
         Task { @MainActor in
-            NSLog("RETURNLOG did start: open \(self.graph.ui.playerOpen) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil)")
-            if ProcessInfo.processInfo.environment["PIP_WHEN"] == "did", self.pipActive { self.graph.ui.playerOpen = false }
+            NSLog("RETURNLOG did start: open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil) parked \(self.surface.superview is UIWindow)")
+            guard self.pipActive else { return }
+            // The rest of the app is usable while the video floats. The picture's view
+            // has to stay on screen for that, or iOS ends Picture in Picture: it waits
+            // behind the app while the player's page closes.
+            self.leavingPage = self.surface.window?.rootViewController?.presentedViewController
+            self.surface.park()
+            self.graph.ui.playerOpen = false
+            AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
         }
     }
+
     nonisolated func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) { NSLog("RETURNLOG pip will stop") }
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         NSLog("RETURNLOG pip did stop")
         Task { @MainActor in
-            NSLog("RETURNLOG did stop: open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue)")
+            NSLog("RETURNLOG did stop: open \(self.graph.ui.playerOpen) restoring \(self.restoringFromPiP) status \(self.player.timeControlStatus.rawValue) app \(UIApplication.shared.applicationState.rawValue) window \(self.surface.window != nil) parked \(self.surface.superview is UIWindow)")
             self.pipActive = false
             self.pipByHand = false
             if self.restoringFromPiP {
@@ -1814,6 +1826,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.restoringFromPiP = true
             self.graph.ui.playerOpen = true
+            self.surface.unpark()
             AppDelegate.lock(self.playerOrientation)
             try? await Task.sleep(nanoseconds: 450_000_000)
             completionHandler(true)

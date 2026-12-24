@@ -46,6 +46,35 @@ final class PlayerSurfaceView: UIView {
         playerLayer.videoGravity = .resizeAspect
     }
 
+    /** Where the picture belongs on the player's page. */
+    fileprivate(set) weak var home: UIView?
+
+    /** Into the player's page. */
+    fileprivate func move(to container: UIView) {
+        home = container
+        frame = container.bounds
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(self)
+    }
+
+    /** Behind the app, for as long as the picture floats and the player's page is closed. */
+    func park() {
+        guard let window else { return }
+        frame = window.bounds
+        window.insertSubview(self, at: 0)
+    }
+
+    /** Back into the player's page, when that is still there; a new page takes the picture itself. */
+    func unpark() {
+        guard superview is UIWindow, let home, home.window != nil else { return }
+        move(to: home)
+    }
+
+    /** Nothing floats any more. */
+    func leavePark() {
+        if superview is UIWindow { removeFromSuperview() }
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
     }
@@ -60,25 +89,19 @@ struct VideoSurface: UIViewRepresentable {
         let container = UIView()
         container.backgroundColor = .black
         container.clipsToBounds = true
-        attach(to: container)
+        surface.move(to: container)
         return container
     }
 
     func updateUIView(_ container: UIView, context: Context) {
-        if surface.superview !== container { attach(to: container) }
+        // While it waits behind the app, only a new page takes it.
+        if surface.superview !== container, !(surface.superview is UIWindow) { surface.move(to: container) }
         if surface.playerLayer.videoGravity != gravity {
             CATransaction.begin()
             CATransaction.setAnimationDuration(0.25)
             surface.playerLayer.videoGravity = gravity
             CATransaction.commit()
         }
-    }
-
-    private func attach(to container: UIView) {
-        surface.removeFromSuperview()
-        surface.frame = container.bounds
-        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(surface)
     }
 }
 

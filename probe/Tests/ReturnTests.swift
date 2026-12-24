@@ -61,6 +61,10 @@ final class ReturnTests: XCTestCase {
             for _ in 0..<8 where !(toggle.exists && toggle.isHittable) { app.swipeUp(); sleep(1) }
             shot("09-settings")
             check("the switch is there", toggle.exists, true)
+            if toggle.exists {
+                toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+                sleep(1); say("the switch is now \(toggle.value ?? "?")")
+            }
         } else { say("no Picture in Picture button here"); shot("06-no-button") }
         XCTAssertEqual(failures, 0)
     }
