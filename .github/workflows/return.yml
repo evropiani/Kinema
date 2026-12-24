@@ -46,7 +46,7 @@ jobs:
           DOCS=""
           FREE="Caminandes: Gran Dillama|Caminandes: Llamigos|The Great Train Robbery|Big Buck Bunny|Sintel|Tears of Steel|Elephants Dream|Cosmos Laundromat|Sprite Fright|Spring|Coffee Run|Agent 327"
           RESULT=0
-          for when in now; do
+          for when in plain park; do
             echo "===== PIP_WHEN=$when"
             for try in 1 2 3; do
               [ $try = 1 ] && ONLY="$FREE" || ONLY=""
@@ -62,7 +62,7 @@ jobs:
             xcodebuild test-without-building -project probe/Probe.xcodeproj -scheme Probe -derivedDataPath pbuild \
               -destination "id=$UDID" > t.log 2>&1 || { RESULT=1; grep -E "error:" t.log | head; }
             cat shots/result.txt; date -u
-            within 180 xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "RETURNLOG"' 2>/dev/null | cut -c1-240 | tail -150 || true
+            within 180 xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'eventMessage CONTAINS "RETURNLOG"' 2>/dev/null | cut -c1-700 | tail -60 || true
             for f in shots/return-*.png; do
               sips -Z 500 -s format jpeg -s formatOptions 40 "$f" --out small.jpg > /dev/null
               echo "PICTURE $(basename "$f" .png)-$when.png $(base64 -i small.jpg | tr -d '\n')"

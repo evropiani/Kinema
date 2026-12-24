@@ -582,6 +582,7 @@ final class PlayerModel: NSObject {
 
     /** Stop and close the player. */
     func close() {
+        NSLog("RETURNLOG close: pip \(pipActive) \(Thread.callStackSymbols.prefix(6).map { $0.suffix(90) })")
         graph.syncPlay.playerClosed()
         stopSession(report: true)
         discardPreload()
@@ -610,6 +611,7 @@ final class PlayerModel: NSObject {
 
     /** The player's screen was swiped away: close, unless it went into Picture in Picture. */
     func dismissedByUser() {
+        NSLog("RETURNLOG dismissed: pip \(pipActive) open \(graph.ui.playerOpen) restoring \(restoringFromPiP)")
         if item == nil || pipActive || restoringFromPiP { return }
         close()
     }
@@ -1798,7 +1800,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
             // has to stay on screen for that, or iOS ends Picture in Picture: it waits
             // behind the app while the player's page closes.
             self.leavingPage = self.surface.window?.rootViewController?.presentedViewController
-            self.surface.park()
+            if ProcessInfo.processInfo.environment["PIP_WHEN"] == "park" { self.surface.park() }
             self.graph.ui.playerOpen = false
             AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
         }
