@@ -417,7 +417,7 @@ final class PlayerModel: NSObject {
         subtitleIndex = prepared.subtitleIndex
         burnedIn = prepared.burnedIn
         let test = ProcessInfo.processInfo.environment["KINEMA_STREAM"].flatMap(URL.init(string:)).map { AVURLAsset(url: $0) }
-        graph.settings.settings.playerOnReturn = ProcessInfo.processInfo.environment["KINEMA_STAY"] != "1"
+        graph.settings.update { $0.playerOnReturn = ProcessInfo.processInfo.environment["KINEMA_STAY"] != "1" }
         start(AVPlayerItem(asset: test ?? asset ?? AVURLAsset(url: prepared.stream.url)), at: position)
         await loadSubtitles()
         if offline == nil {
