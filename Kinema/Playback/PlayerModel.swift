@@ -416,7 +416,8 @@ final class PlayerModel: NSObject {
         audioIndex = prepared.audioIndex
         subtitleIndex = prepared.subtitleIndex
         burnedIn = prepared.burnedIn
-        start(AVPlayerItem(asset: asset ?? AVURLAsset(url: prepared.stream.url)), at: position)
+        let test = ProcessInfo.processInfo.environment["KINEMA_STREAM"].flatMap(URL.init(string:)).map { AVURLAsset(url: $0) }
+        start(AVPlayerItem(asset: test ?? asset ?? AVURLAsset(url: prepared.stream.url)), at: position)
         await loadSubtitles()
         if offline == nil {
             let playing = prepared.item
