@@ -267,6 +267,7 @@ enum NowPlaying {
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
         info[MPMediaItemPropertyArtwork] = artwork.map { image in MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        NowPlayingLink.claim()
         MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = player.nextEpisode != nil
     }
 

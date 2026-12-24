@@ -82,6 +82,10 @@ final class PlayerModel: NSObject {
     // ----------------------------------------------------------------- PiP --
     private(set) var pipActive = false
     private(set) var pipPossible = false
+    /** Picture in Picture was started with its button, not by leaving Kinema. */
+    @ObservationIgnored private var pipByHand = false
+    /** Kinema comes back from the background, and isn't in front yet. */
+    @ObservationIgnored private var comingBack = false
 
     // -------------------------------------------------------------- engine --
     @ObservationIgnored let player = AVPlayer()
@@ -1478,6 +1482,9 @@ final class PlayerModel: NSObject {
         notificationTokens.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.enteringForeground() }
         })
+        notificationTokens.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.becameActive() }
+        })
         notificationTokens.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -1509,6 +1516,33 @@ final class PlayerModel: NSObject {
             surface.playerLayer.player = player
             detachedForBackground = false
         }
+        comingBack = true
+    }
+
+    /**
+     * Back in Kinema while a video floats since it was left: the player again,
+     * so a tap on the video on the Lock Screen or in the Dynamic Island lands
+     * there. iOS opens the app for such a tap but doesn't say so, hence on
+     * every return. Picture in Picture started with its button keeps floating,
+     * and so does a video while something else is open on top.
+     */
+    private func becameActive() {
+        guard comingBack else { return }
+        comingBack = false
+        guard graph.settings.settings.playerOnReturn, pipActive, !pipByHand, !graph.ui.playerOpen,
+              player.timeControlStatus != .paused, let pip, pip.isPictureInPictureActive
+        else { return }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let covered = scenes.flatMap(\.windows).contains { window in
+            guard let top = window.rootViewController?.presentedViewController else { return false }
+            // The player itself, on its way out since the picture floats, doesn't count.
+            return !top.isBeingDismissed && !surface.isDescendant(of: top.view)
+        }
+        guard !covered else { return }
+        graph.ui.playerOpen = true
+        restoringFromPiP = true
+        pip.stopPictureInPicture()
+        AppDelegate.lock(playerOrientation)
     }
 
     // -------------------------------------------------- watching together --
@@ -1591,7 +1625,12 @@ final class PlayerModel: NSObject {
 
     func togglePictureInPicture() {
         guard let pip else { return }
-        if pip.isPictureInPictureActive { pip.stopPictureInPicture() } else { pip.startPictureInPicture() }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else {
+            pipByHand = true
+            pip.startPictureInPicture()
+        }
     }
 
     // ------------------------------------------------------- screenshot --
@@ -1744,6 +1783,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         Task { @MainActor in
             self.pipActive = false
+            self.pipByHand = false
             if self.restoringFromPiP {
                 self.restoringFromPiP = false
             } else if !self.graph.ui.playerOpen {
@@ -1766,6 +1806,7 @@ extension PlayerModel: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         Task { @MainActor in
             self.pipActive = false
+            self.pipByHand = false
             self.graph.messages.error("Picture in Picture didn't start.")
         }
     }

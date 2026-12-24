@@ -14,6 +14,18 @@ struct WhatsNewItem: Identifiable {
  */
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.8.2": [
+            WhatsNewItem(
+                icon: "lock.iphone",
+                title: "Tap the video, Kinema opens",
+                text: "Tapping what's playing on the Lock Screen, in the Dynamic Island or in Control Center opens Kinema now."
+            ),
+            WhatsNewItem(
+                icon: "play.rectangle.fill",
+                title: "Back in the player",
+                text: "A video that started floating when you left goes back into the player when you return. To let it float on, use the Picture in Picture button, or turn this off in Settings → Playback → Open on the player."
+            ),
+        ],
         "1.8.1": [
             WhatsNewItem(
                 icon: "bookmark.fill",

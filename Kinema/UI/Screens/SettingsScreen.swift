@@ -695,11 +695,12 @@ private struct PlaybackPage: View {
             }
             Section {
                 Toggle("Picture in Picture when leaving", isOn: setting(\.autoPiP))
+                Toggle("Open on the player", isOn: setting(\.playerOnReturn))
                 Toggle("Background playback", isOn: setting(\.backgroundAudio))
             } header: {
-                Text("Leaving the app")
+                Text("Leaving the app and coming back")
             } footer: {
-                Text("With background playback on, the sound carries on while Kinema is in the background (when Picture in Picture doesn't start).")
+                Text("Open on the player: a video that floats since you left goes back into the player when you return, from the Lock Screen, the Dynamic Island or the Home Screen. Off, it keeps floating, as it always does when you started Picture in Picture with its button. With background playback on, the sound carries on while Kinema is in the background (when Picture in Picture doesn't start).")
             }
         }
         .navigationTitle("Playback")
@@ -1033,7 +1034,7 @@ private struct AboutPage: View {
                     Label("Kultr, for your music", systemImage: "music.note")
                 }
             } footer: {
-                Text("Free and open source under the Apache License 2.0. Kinema talks to your own Jellyfin server and, if you set it up, your own Seerr. Besides those: GitHub and evropiani.com (or kultr.cc) to look for updates and announcements, TheIntroDB and IntroDB for intros and credits your server doesn't know (you can turn that off under Playback), and TMDB for the posters in Requests. None of them is told who you are or where your server is.")
+                Text("Free and open source under the Apache License 2.0. Kinema talks to your own Jellyfin server and, if you set it up, your own Seerr. Besides those: GitHub and evropiani.com to look for updates and announcements, TheIntroDB and IntroDB for intros and credits your server doesn't know (you can turn that off under Playback), and TMDB for the posters in Requests. None of them is told who you are or where your server is.")
             }
         }
         .navigationTitle("About")

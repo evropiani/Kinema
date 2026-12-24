@@ -2,6 +2,23 @@
 
 /** Every released version's notes (Markdown), newest first. */
 let RELEASE_LOG: [(version: String, notes: String)] = [
+    ("1.8.2", ####"""
+A tap on the video in iOS's own player opens Kinema.
+
+## New
+
+- **Open on the player.** A video that started floating when you left goes back into the player when you return to Kinema, from the Lock Screen, the Dynamic Island or the Home Screen. Picture in Picture you started with its button keeps floating. To let every video float on, turn off Settings → Playback → Open on the player.
+
+## Fixed
+
+- **Tapping what's playing on the Lock Screen, in the Dynamic Island or in Control Center did nothing.** Some stores install Kinema under another ID than the one they sign it with, and iOS looked for an app that didn't exist. Kinema now tells iOS where to find it.
+
+## Install
+
+Download **Kinema.ipa** below and install it with **Sideloadly** (Windows, Mac), **AltStore** (Windows, Mac) or **Impactor** (Linux) — or with no computer at all, through **SideStore** installed by **SideInstaller** (only from sideinstaller.net) with **LocalDevVPN** connected. New to this? Follow the step-by-step guide: https://github.com/evropiani/Kinema/blob/main/docs/INSTALL.md
+
+Installing over an earlier version keeps your servers, downloads and settings. Kinema needs iOS 17 or later and a Jellyfin server (10.9 or later).
+"""####),
     ("1.8.1", ####"""
 Many fixes after a check of the whole app, above all for downloads and for your place in a film.
 

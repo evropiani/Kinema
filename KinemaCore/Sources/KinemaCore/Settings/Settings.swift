@@ -253,6 +253,8 @@ struct Settings: Codable, Hashable {
     var seekGesture = true
     var pinchToZoom = true
     var autoPiP = true
+    /** Coming back to Kinema puts a video that floats since you left back into the player. */
+    var playerOnReturn = true
     var backgroundAudio = false
     var aspect: AspectMode = .fit
     var showRemaining = false
@@ -332,7 +334,7 @@ struct Settings: Codable, Hashable {
         case concurrentDownloads, showDownloadIndicator, pauseDownloadsWhilePlaying
         case maxBitrateWifi, maxBitrateCellular, directPlay, resume, autoplayNext, upNextCountdown, skipIntro, skipCredits, skipRecap
         case skipBack, skipForward, doubleTapSeek, defaultSpeed, holdSpeed, brightnessGesture, volumeGesture, seekGesture, pinchToZoom
-        case autoPiP, backgroundAudio, aspect, showRemaining, audioLanguage, subtitleMode, subtitleLanguage, showSkipButtons, showEpisodeButtons
+        case autoPiP, playerOnReturn, backgroundAudio, aspect, showRemaining, audioLanguage, subtitleMode, subtitleLanguage, showSkipButtons, showEpisodeButtons
         case subtitleSize, subtitleColor, subtitleOutline, subtitleBackground, subtitleBold, subtitleFont, subtitleMargin, subtitleBrightness
         case secondaryPosition, secondaryScale
         case downloadQuality, downloadOnCellular, downloadSubtitles, saveNewSubtitles, downloadAudioLanguage, keepNextEpisodes, removeWatchedDownloads, downloadSort, hasSeenWelcome
@@ -400,6 +402,7 @@ struct Settings: Codable, Hashable {
         seekGesture = c.lenient(Bool.self, .seekGesture) ?? d.seekGesture
         pinchToZoom = c.lenient(Bool.self, .pinchToZoom) ?? d.pinchToZoom
         autoPiP = c.lenient(Bool.self, .autoPiP) ?? d.autoPiP
+        playerOnReturn = c.lenient(Bool.self, .playerOnReturn) ?? d.playerOnReturn
         backgroundAudio = c.lenient(Bool.self, .backgroundAudio) ?? d.backgroundAudio
         aspect = c.lenient(AspectMode.self, .aspect) ?? d.aspect
         showRemaining = c.lenient(Bool.self, .showRemaining) ?? d.showRemaining
