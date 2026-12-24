@@ -1539,10 +1539,16 @@ final class PlayerModel: NSObject {
             return !top.isBeingDismissed && !surface.isDescendant(of: top.view)
         }
         guard !covered else { return }
-        graph.ui.playerOpen = true
         restoringFromPiP = true
-        pip.stopPictureInPicture()
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { graph.ui.playerOpen = true }
         AppDelegate.lock(playerOrientation)
+        Task {
+            // The page is there first, so the picture has somewhere to go back to.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if pip.isPictureInPictureActive { pip.stopPictureInPicture() }
+        }
     }
 
     // -------------------------------------------------- watching together --
@@ -1772,8 +1778,12 @@ final class PlayerModel: NSObject {
 
 extension PlayerModel: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in self.pipActive = true }
+    }
+
+    nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         Task { @MainActor in
-            self.pipActive = true
+            guard self.pipActive else { return }
             // The rest of the app is usable while the video floats.
             self.graph.ui.playerOpen = false
             AppDelegate.lock(UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
