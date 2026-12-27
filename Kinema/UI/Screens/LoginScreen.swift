@@ -464,10 +464,12 @@ private struct Settled: View {
                                 .foregroundStyle(c.ink)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                            // Two lines, so "not encrypted" at its end is never cut off.
                             Text(hint)
                                 .font(.footnote)
                                 .foregroundStyle(c.ink3)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Text("Change")
