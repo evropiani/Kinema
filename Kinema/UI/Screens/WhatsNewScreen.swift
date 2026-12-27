@@ -14,6 +14,28 @@ struct WhatsNewItem: Identifiable {
  */
 enum WhatsNew {
     static let notes: [String: [WhatsNewItem]] = [
+        "1.9.0": [
+            WhatsNewItem(
+                icon: "play.circle.fill",
+                title: "Kinema opens with its K",
+                text: "On a fresh start the K turns into the play button, and Kinema opens. A tap skips it, and with Reduce Motion it isn't there."
+            ),
+            WhatsNewItem(
+                icon: "checklist",
+                title: "Signing in, one step at a time",
+                text: "Server, name, password, in one card that grows. What's done stays above with a tick, and a tap changes it."
+            ),
+            WhatsNewItem(
+                icon: "key.fill",
+                title: "A code instead of a password",
+                text: "Quick Connect is part of the card now. Type the code on a device that's signed in, and the new one is signed in too. It has to be turned on at your server."
+            ),
+            WhatsNewItem(
+                icon: "hand.wave.fill",
+                title: "Welcome",
+                text: "After signing in, Kinema greets you with posters from your library."
+            ),
+        ],
         "1.8.2": [
             WhatsNewItem(
                 icon: "lock.iphone",

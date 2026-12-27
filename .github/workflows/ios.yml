@@ -170,7 +170,7 @@ jobs:
             xcrun simctl spawn "$UDID" log show --last 20m --style compact --predicate 'process == "Kinema"' > "shots/${prefix}log.txt" 2>&1 || true
             xcrun simctl shutdown "$UDID" || true
           }
-          shoot 26 "" ${SCREENS:-welcome server home badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check downloads-real player-check pages-check watch party party-panel whatsnew}
+          shoot 26 "" ${SCREENS:-opening-0 opening-7 opening-14 welcome signin signin-user signin-password signin-code home greeting badges badges-series library movie series episodes search found settings settings-accounts settings-general settings-appearance settings-playback settings-player settings-requests player player-controls player-portrait downloads downloads-paused downloads-library downloads-select downloads-show downloads-season downloads-season-select downloads-check downloads-real player-check pages-check watch party party-panel whatsnew}
           if [ -n "$SCREENS" ]; then cat shots/*.txt | head -60; exit 0; fi
           shoot 18 "ios18-" home lens library movie downloads-library downloads-season-select
           LOOK=light shoot 26 "light-" home movie series library settings-appearance downloads-paused downloads-library

@@ -18,11 +18,21 @@ enum ScreenshotDriver {
         return env["KINEMA_SCREEN"]
     }
 
-    /** The welcome starts at the server step for the "server" screenshot. */
-    static var welcomeStep: Int { screen == "server" ? 1 : 0 }
+    /** How far the sign-in card has got, for "signin", "signin-user", "signin-password" and "signin-code". */
+    static var signIn: (url: String, user: String, step: String)? {
+        guard let screen, screen.hasPrefix("signin"), let server = env["KINEMA_DEMO_SERVER"] else { return nil }
+        let step = screen == "signin" ? "server" : String(screen.dropFirst("signin-".count))
+        return (server, step == "password" ? "demo" : "", step)
+    }
 
-    /** The address the server step fills in by itself, for the "server" screenshot. */
-    static var serverPrefill: String? { screen == "server" ? env["KINEMA_DEMO_SERVER"] : nil }
+    /** Which step of the opening's drawing stays for the picture: "opening-0" is the K, "opening-14" the play button. */
+    static var openingStep: Int? {
+        guard let screen, screen.hasPrefix("opening-") else { return nil }
+        return Int(screen.dropFirst("opening-".count))
+    }
+
+    /** Things that go by themselves stay for the picture. */
+    static var holds: Bool { screen == "greeting" }
 
     /** For the "lens" screenshot: a finger held on the tab bar, between Home and Library. */
     nonisolated static var lensFinger: CGFloat? {
@@ -42,18 +52,15 @@ enum ScreenshotDriver {
     /** What a detail page has, for "pages-check". */
     static var detail: String?
 
-    static func noteServerShown() {
-        loaded.insert("server")
-    }
-
     static func start() {
         guard let server = env["KINEMA_DEMO_SERVER"], let screen else { return }
+        AppGraph.shared.ui.opening = openingStep != nil
         Task { @MainActor in
             let graph = AppGraph.shared
             let look: ThemeMode = env["KINEMA_LOOK"] == "light" ? .light : .dark
             if graph.settings.settings.theme != look { graph.settings.update { $0.theme = look } }
-            if screen == "welcome" || screen == "server" {
-                if screen == "server" { await waitFor("server", seconds: 30) }
+            if screen == "welcome" || signIn != nil || openingStep != nil {
+                if signIn != nil { await waitFor("signin", seconds: 30) }
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 mark(screen, "ok")
                 return
@@ -161,6 +168,9 @@ enum ScreenshotDriver {
         case "settings":
             actions.selectTab(.settings)
             return nil
+        case "greeting":
+            graph.ui.greeting = "Mia"
+            return "greeting"
         case "whatsnew":
             graph.ui.whatsNew = true
             return nil

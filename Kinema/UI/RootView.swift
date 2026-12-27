@@ -23,11 +23,22 @@ struct RootView: View {
             radii: .of(settings.corners),
             settings: settings
         )
+        let ui = AppGraph.shared.ui
         AppContent()
             .announcements(app: "Kinema", style: AnnouncementStyle(
                 card: theme.colors.elevated, ink: theme.colors.ink, ink2: theme.colors.ink2,
                 accent: theme.colors.accent, onAccent: theme.colors.onAccent, radius: theme.radii.lg
             ))
+            .overlay {
+                if let name = ui.greeting {
+                    Greeting(name: name) { withAnimation(.easeInOut(duration: 0.35)) { ui.greeting = nil } }
+                        .ignoresSafeArea(.keyboard)
+                        .transition(.opacity)
+                }
+            }
+            .overlay {
+                if ui.opening { Opening { ui.opening = false } }
+            }
             .environment(\.kinema, theme)
             .preferredColorScheme(settings.theme == .system ? nil : (dark ? .dark : .light))
             .tint(theme.colors.accent)
@@ -51,8 +62,7 @@ private struct AppContent: View {
                 ZStack {
                     MainUI()
                     if let request = ui.login {
-                        AddServerFlow(prefillUrl: request.url, prefillUser: request.user) { ui.login = nil }
-                            .background { PlainBackdrop() }
+                        LoginScreen(title: "Add an account", prefillUrl: request.url, prefillUser: request.user, onCancel: { ui.login = nil }, onDone: { ui.login = nil })
                             .transition(.move(edge: .bottom))
                             .zIndex(10)
                     }

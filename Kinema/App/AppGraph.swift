@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /**
  * The app's object graph. Built once and reached through [AppGraph.shared]
@@ -43,6 +44,7 @@ final class AppGraph {
             self.downloads.reload()
         }
         if !auth.profiles.isEmpty && !ui.welcomed { ui.finishWelcome(newcomer: false) }
+        ui.opening = !settings.settings.reduceMotion && !UIAccessibility.isReduceMotionEnabled
         downloads.start()
         Task { await auth.refreshUser() }
     }

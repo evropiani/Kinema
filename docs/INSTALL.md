@@ -244,16 +244,18 @@ iPhones need this switched on before they'll open any sideloaded app.
 
 ### Open Kinema
 
-Tap the **play button** icon. Kinema welcomes you; tap **Connect to a
-server**:
+Tap the **play button** icon. A K turns into the play button and Kinema
+opens; tap **Connect to a server**:
 
 1. Type your **server address**, the one you open Jellyfin with in a browser
-   (for example `https://jellyfin.example.com` or `192.168.1.20:8096`), and
-   tap **Connect**. If iOS asks whether Kinema may *find devices on your
-   local network*, tap **Allow**.
-2. Tap your name in the list (if the server shows one), type your
-   **password** and tap **Sign In**. Or tap **Use Quick Connect**, and
-   approve the code it shows from a device that's already signed in.
+   (for example `jellyfin.example.com` or `192.168.1.20:8096`), and tap
+   **Continue**. Kinema looks for the server and says what it found. If iOS
+   asks whether Kinema may *find devices on your local network*, tap
+   **Allow**.
+2. Tap your name (if the server shows a list) or type it, then type your
+   **password** and tap **Sign in**. Signed in on another device already? Tap
+   **Use a code** instead, and type the code there under Settings → Quick
+   Connect.
 
 No server of your own? Tap **Try Jellyfin's demo** on the first step.
 

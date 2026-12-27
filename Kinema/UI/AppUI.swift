@@ -103,6 +103,18 @@ final class AppUI {
     /** Requesting a film or show through Seerr. */
     var requesting: SeerrTitle?
 
+    /** The K turning into the play button, once on a fresh start. */
+    var opening = false
+    /** Who just signed in, while Kinema says welcome. */
+    var greeting: String?
+
+    /** Waits until the opening and the welcome are over: a page that opens now would come up over them. */
+    func settled() async {
+        while (opening || greeting != nil) && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+    }
+
     /** Whether the welcome has been seen. */
     private(set) var welcomed = UserDefaults.standard.bool(forKey: "ui.welcomed")
 

@@ -97,7 +97,9 @@ struct KinemaColors: Equatable {
             glass: paper.opacity(0.8),
             glassStrong: paper,
             edge: inkBase.opacity(0.16),
-            line: inkBase.opacity(0.12)
+            line: inkBase.opacity(0.12),
+            // Darker than on black, so it reads as text on cream.
+            danger: Color(argb: 0xB3261E)
         )
     }
 

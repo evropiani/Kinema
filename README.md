@@ -88,8 +88,8 @@ The films in the screenshots are public domain or Creative Commons
   decoding switches, when the controls hide, landscape by default, seek
   sensitivity, subtitle rules, GIF frame rate and size, concurrent
   downloads, and for admins library scans and metadata refreshes.
-- **Several servers and users**, sign-in with a password or **Quick
-  Connect**, a list of the server's users to tap, and Jellyfin's demo server
+- **Several servers and users**, sign-in one step at a time with a password or
+  a **Quick Connect** code, a list of the server's users to tap, and Jellyfin's demo server
   to try without one. Kinema can also sign other devices in with Quick
   Connect, from Settings → Accounts.
 - **Kultr's look.** Cream pages and warm black text in light mode, warm
