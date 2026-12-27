@@ -110,12 +110,25 @@ The films in the screenshots are public domain or Creative Commons
 
 Kinema isn't on the App Store. You install it yourself, a process called
 *sideloading*, which works on any iPhone or iPad running iOS 17 or later
-without jailbreaking. All you need is a free Apple ID and a computer
-(Windows, macOS or Linux), or SideStore on the iPhone.
+without jailbreaking. There are two ways, a cheap one and a free one.
 
 **➡️ Step-by-step guide for first-timers: [docs/INSTALL.md](docs/INSTALL.md)**
 
-In short: download `Kinema.ipa` from the
+### Cheap: FlareStore
+
+**[FlareStore](https://flarestore.vip/r/evropiani) is by far the easiest
+method.** It costs a few dollars for a whole year, needs no computer, and
+there is nothing to refresh every week. Get a plan (the cheapest is enough),
+install the FlareStore app, add the source
+`https://evropiani.com/apps.json` and install Kinema from it.
+[Step by step](docs/INSTALL.md#cheap-flarestore)
+
+<sub>Referral link: the price is the same for you, and evropiani gets a share.</sub>
+
+### Free: your own Apple ID
+
+You need a free Apple ID and a computer (Windows, macOS or Linux), or
+SideStore on the iPhone. Download `Kinema.ipa` from the
 [latest release](https://github.com/evropiani/Kinema/releases/latest),
 then install it with your Apple ID using
 [Sideloadly](https://sideloadly.io) (Windows, macOS),
@@ -125,8 +138,14 @@ then install it with your Apple ID using
 
 With a free Apple ID the app has to be re-signed every 7 days. SideStore and
 Sideloadly can do that for you automatically. Your servers, downloads and
-settings survive it, and installing a new release over the old one keeps
-them too.
+settings survive it.
+
+### Updates
+
+**Source for FlareStore, AltStore and SideStore:**
+`https://evropiani.com/apps.json`
+Add it once and new versions arrive as updates. Installing a new release over
+the old one keeps your servers, downloads and settings.
 
 The IPA is unsigned: the tool you install it with signs it for your device.
 Every push to `main` is built by GitHub Actions, and the resulting IPA
@@ -186,4 +205,11 @@ VideoToolbox and Network from the iOS SDK.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+GNU General Public License v3.0, see [LICENSE](LICENSE). You may use, change
+and share Kinema, and whoever passes a changed version on has to share its code
+under the same license. Up to version 1.9.0, Kinema was under the Apache
+License 2.0.
+
+The license covers the code, not the names “evropiani” and “Kinema” or their
+logos and icons. If you publish a version of your own, give it another name and
+icon.

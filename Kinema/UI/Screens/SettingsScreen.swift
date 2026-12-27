@@ -1035,7 +1035,7 @@ private struct AboutPage: View {
                     Label("Kultr, for your music", systemImage: "music.note")
                 }
             } footer: {
-                Text("Free and open source under the Apache License 2.0. Kinema talks to your own Jellyfin server and, if you set it up, your own Seerr. Besides those: GitHub and evropiani.com to look for updates and announcements, TheIntroDB and IntroDB for intros and credits your server doesn't know (you can turn that off under Playback), and TMDB for the posters in Requests. None of them is told who you are or where your server is.")
+                Text("Free and open source under the GNU GPL v3. Kinema talks to your own Jellyfin server and, if you set it up, your own Seerr. Besides those: GitHub and evropiani.com to look for updates and announcements, TheIntroDB and IntroDB for intros and credits your server doesn't know (you can turn that off under Playback), and TMDB for the posters in Requests. None of them is told who you are or where your server is.")
             }
         }
         .navigationTitle("About")
