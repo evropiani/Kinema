@@ -222,11 +222,13 @@ struct LoginScreen: View {
             VStack(spacing: 8) {
                 ZStack {
                     Circle().fill(theme.colors.accentSoft)
-                    Text(Format.initials(user.name))
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(theme.colors.accent)
+                    // One or the other: a picture can be see-through.
                     if let picture {
                         RemoteImage(url: picture, pixelSize: 200).clipShape(Circle())
+                    } else {
+                        Text(Format.initials(user.name))
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(theme.colors.accent)
                     }
                 }
                 .frame(width: 64, height: 64)

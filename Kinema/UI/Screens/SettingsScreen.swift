@@ -14,9 +14,10 @@ struct SettingsScreen: View {
                         HStack(spacing: 14) {
                             ZStack {
                                 Circle().fill(theme.colors.accentSoft)
-                                Text(Format.initials(profile.username)).font(.system(size: 18, weight: .bold)).foregroundStyle(theme.colors.accent)
                                 if let user = auth.user, let url = auth.client?.userImageURL(user) {
                                     RemoteImage(url: url, pixelSize: 160).clipShape(Circle())
+                                } else {
+                                    Text(Format.initials(profile.username)).font(.system(size: 18, weight: .bold)).foregroundStyle(theme.colors.accent)
                                 }
                             }
                             .frame(width: 52, height: 52)
