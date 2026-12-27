@@ -123,8 +123,6 @@ install the FlareStore app, add the source
 `https://evropiani.com/apps.json` and install Kinema from it.
 [Step by step](docs/INSTALL.md#cheap-flarestore)
 
-<sub>Referral link: the price is the same for you, and evropiani gets a share.</sub>
-
 ### Free: your own Apple ID
 
 You need a free Apple ID and a computer (Windows, macOS or Linux), or
