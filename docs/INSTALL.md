@@ -254,8 +254,8 @@ opens; tap **Connect to a server**:
    **Allow**.
 2. Tap your name (if the server shows a list) or type it, then type your
    **password** and tap **Sign in**. Signed in on another device already? Tap
-   **Use a code** instead, and type the code there under Settings → Quick
-   Connect.
+   **Use a code** instead, and type the code there: in Kinema under
+   Settings → your account → **Quick Connect**.
 
 No server of your own? Tap **Try Jellyfin's demo** on the first step.
 

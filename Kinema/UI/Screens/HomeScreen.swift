@@ -416,11 +416,13 @@ struct AccountButton: View {
             }
         } label: {
             ZStack {
-                Text(Format.initials(auth.active?.username ?? "?"))
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(theme.colors.ink)
+                // One or the other: a picture can be see-through.
                 if let user = auth.user, let client = auth.client, let url = client.userImageURL(user, maxWidth: 120) {
                     RemoteImage(url: url, pixelSize: 120).clipShape(Circle())
+                } else {
+                    Text(Format.initials(auth.active?.username ?? "?"))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(theme.colors.ink)
                 }
             }
             .frame(width: 40, height: 40)

@@ -601,7 +601,7 @@ private struct SignInCode: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 76)
-                Text("In a Kinema or Jellyfin that is signed in, open Settings, choose Quick Connect and type this.")
+                Text("On a device that is signed in, open Quick Connect and type this. In Kinema it’s in Settings, under your account.")
                     .font(KFont.bodyMedium)
                     .foregroundStyle(c.ink2)
                     .multilineTextAlignment(.center)
